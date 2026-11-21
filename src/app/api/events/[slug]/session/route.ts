@@ -2,16 +2,22 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+function getSupabaseAdmin() {
+  const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || '')
+    .trim()
+    .replace(/^["']+|["']+$/g, '');
+  const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || '')
+    .trim()
+    .replace(/^["']+|["']+$/g, '');
+  return createClient(url, key);
+}
 
 export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ slug: string }> }
 ) {
   try {
+    const supabaseAdmin = getSupabaseAdmin();
     const { slug } = await params;
     const body = await req.json();
     const sessionToken = body?.sessionToken;

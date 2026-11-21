@@ -3,10 +3,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
 
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+function cleanEnvValue(raw?: string): string {
+  return (raw || '')
+    .trim()
+    .replace(/^["']+|["']+$/g, '')
+    .replace(/\/+$/, '');
+}
 
 const TIER_SPECS: Record<
   string,
@@ -19,6 +21,11 @@ const TIER_SPECS: Record<
 
 export async function POST(req: NextRequest) {
   try {
+    const supabaseAdmin = createClient(
+      cleanEnvValue(process.env.NEXT_PUBLIC_SUPABASE_URL),
+      cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY)
+    );
+
     const payload = await req.json();
     const {
       order_id,
@@ -30,7 +37,7 @@ export async function POST(req: NextRequest) {
       payment_type,
     } = payload;
 
-    const serverKey = process.env.MIDTRANS_SERVER_KEY || '';
+    const serverKey = cleanEnvValue(process.env.MIDTRANS_SERVER_KEY);
     const expectedSignature = crypto
       .createHash('sha512')
       .update(`${order_id}${status_code}${gross_amount}${serverKey}`)
@@ -46,7 +53,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'INVALID_SIGNATURE' }, { status: 403 });
     }
 
-    // Ambil data transaksi dari database
     const { data: payment, error: findError } = await supabaseAdmin
       .from('payments')
       .select('id, event_id, package_tier, status')
@@ -57,7 +63,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'ORDER_NOT_FOUND' }, { status: 404 });
     }
 
-    // Jika sudah lunas sebelumnya (idempotent), langsung balas 200 OK
     if (payment.status === 'paid') {
       return NextResponse.json({ ok: true, message: 'ALREADY_PROCESSED' });
     }

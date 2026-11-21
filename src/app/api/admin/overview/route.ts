@@ -1,11 +1,19 @@
 // Lokasi: src/app/api/admin/overview/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+function cleanEnvValue(raw?: string): string {
+  return (raw || '')
+    .trim()
+    .replace(/^["']+|["']+$/g, '')
+    .replace(/\/+$/, '');
+}
+
+function getSupabaseAdmin(): SupabaseClient {
+  const url = cleanEnvValue(process.env.NEXT_PUBLIC_SUPABASE_URL);
+  const key = cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY);
+  return createClient(url, key);
+}
 
 interface RawEventRow {
   id: string;
@@ -44,7 +52,7 @@ interface RawLogRow {
   created_at: string;
 }
 
-async function verifyAdminAccess(req: NextRequest) {
+async function verifyAdminAccess(req: NextRequest, supabaseAdmin: SupabaseClient) {
   const authHeader = req.headers.get('authorization');
   const token = authHeader?.replace('Bearer ', '');
   if (!token) return { error: 'UNAUTHORIZED', status: 401 };
@@ -58,7 +66,7 @@ async function verifyAdminAccess(req: NextRequest) {
     return { error: 'INVALID_TOKEN', status: 401 };
   }
 
-  const allowedEmails = (process.env.ADMIN_EMAIL || '')
+  const allowedEmails = cleanEnvValue(process.env.ADMIN_EMAIL)
     .split(',')
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean);
@@ -75,7 +83,8 @@ async function verifyAdminAccess(req: NextRequest) {
 
 export async function GET(req: NextRequest) {
   try {
-    const authResult = await verifyAdminAccess(req);
+    const supabaseAdmin = getSupabaseAdmin();
+    const authResult = await verifyAdminAccess(req, supabaseAdmin);
     if ('error' in authResult) {
       return NextResponse.json(
         { error: authResult.error },
@@ -115,7 +124,6 @@ export async function GET(req: NextRequest) {
     const rawPayments = (paymentsRes.data || []) as RawPaymentRow[];
     const rawLogs = (logsRes.data || []) as RawLogRow[];
 
-    // Petakan email pemilik acara berdasarkan owner_id
     const ownerEmailMap = new Map<string, string>();
     for (const u of usersRes.data?.users || []) {
       if (u.id && u.email) {
@@ -123,7 +131,6 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // Hitung jumlah tamu dan foto per acara
     const guestCountMap = new Map<string, number>();
     for (const row of guestSessionsRes.data || []) {
       if (row.event_id) {
@@ -228,10 +235,10 @@ export async function GET(req: NextRequest) {
   }
 }
 
-// PATCH: Kontrol manual paket, kuota tamu/jepretan, dan masa aktif acara
 export async function PATCH(req: NextRequest) {
   try {
-    const authResult = await verifyAdminAccess(req);
+    const supabaseAdmin = getSupabaseAdmin();
+    const authResult = await verifyAdminAccess(req, supabaseAdmin);
     if ('error' in authResult) {
       return NextResponse.json(
         { error: authResult.error },
@@ -269,7 +276,6 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: 'UPDATE_EVENT_FAILED' }, { status: 500 });
     }
 
-    // Catat perubahan manual admin ke system_logs (jika tabel tersedia)
     await supabaseAdmin.from('system_logs').insert({
       level: 'info',
       source: 'admin-override',

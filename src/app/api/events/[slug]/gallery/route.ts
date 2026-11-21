@@ -4,10 +4,11 @@ import { createClient } from '@supabase/supabase-js';
 import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+function getSupabaseAdmin() {
+  const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim().replace(/^["']+|["']+$/g, '').replace(/\/+$/, '');
+  const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim().replace(/^["']+|["']+$/g, '');
+  return createClient(url, key);
+}
 
 const r2Client = new S3Client({
   region: 'auto',
@@ -31,7 +32,7 @@ export async function POST(
     }
 
     // 1. Cek data acara & status aktif
-    const { data: event, error: eventError } = await supabaseAdmin
+    const { data: event, error: eventError } = await getSupabaseAdmin()
       .from('events')
       .select('id, slug, title, guest_gallery_mode, expires_at')
       .eq('slug', slug)
@@ -46,7 +47,7 @@ export async function POST(
     }
 
     // 2. Validasi sesi perangkat tamu
-    const { data: guestSession, error: sessionError } = await supabaseAdmin
+    const { data: guestSession, error: sessionError } = await getSupabaseAdmin()
       .from('guest_sessions')
       .select('id')
       .eq('event_id', event.id)
@@ -58,7 +59,7 @@ export async function POST(
     }
 
     // 3. Terapkan penyaringan privasi: hanya foto sendiri vs semua foto acara
-    let photoQuery = supabaseAdmin
+    let photoQuery = getSupabaseAdmin()
       .from('photos')
       .select('id, r2_object_key, r2_preview_key, filter_used, created_at, guest_session_id')
       .eq('event_id', event.id)

@@ -4,10 +4,11 @@ import { createClient } from '@supabase/supabase-js';
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+function getSupabaseAdmin() {
+  const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim().replace(/^["']+|["']+$/g, '').replace(/\/+$/, '');
+  const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim().replace(/^["']+|["']+$/g, '');
+  return createClient(url, key);
+}
 
 const r2Client = new S3Client({
   region: 'auto',
@@ -34,7 +35,7 @@ export async function POST(
     }
 
     // 1. Klaim slot jepretan secara atomik di PostgreSQL
-    const { data, error } = await supabaseAdmin.rpc('claim_shot_slot', {
+    const { data, error } = await getSupabaseAdmin().rpc('claim_shot_slot', {
       p_event_id: eventId,
       p_session_token: sessionToken,
       p_photo_id: photoId,

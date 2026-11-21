@@ -2,10 +2,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+function cleanEnvValue(raw?: string): string {
+  return (raw || '')
+    .trim()
+    .replace(/^["']+|["']+$/g, '')
+    .replace(/\/+$/, '');
+}
 
 const PACKAGE_CATALOG: Record<
   string,
@@ -36,6 +38,11 @@ const PACKAGE_CATALOG: Record<
 
 export async function POST(req: NextRequest) {
   try {
+    const supabaseAdmin = createClient(
+      cleanEnvValue(process.env.NEXT_PUBLIC_SUPABASE_URL),
+      cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY)
+    );
+
     const authHeader = req.headers.get('authorization');
     const token = authHeader?.replace('Bearer ', '');
     if (!token) {
@@ -64,7 +71,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 1. Pastikan acara ada dan milik pengguna yang sedang login
     const { data: event, error: eventError } = await supabaseAdmin
       .from('events')
       .select('id, owner_id, slug, title')
@@ -79,7 +85,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Akses ditolak.' }, { status: 403 });
     }
 
-    const serverKey = process.env.MIDTRANS_SERVER_KEY;
+    const serverKey = cleanEnvValue(process.env.MIDTRANS_SERVER_KEY);
     if (!serverKey) {
       return NextResponse.json(
         { error: 'Konfigurasi MIDTRANS_SERVER_KEY belum dipasang di server.' },
@@ -87,11 +93,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. Buat Order ID unik dan kirim permintaan QRIS ke Midtrans Core API
     const shortId = event.id.replace(/-/g, '').slice(0, 8).toUpperCase();
     const orderId = `DC-${shortId}-${Date.now()}`;
 
-    const isProd = process.env.MIDTRANS_IS_PRODUCTION === 'true';
+    const isProd = cleanEnvValue(process.env.MIDTRANS_IS_PRODUCTION) === 'true';
     const midtransUrl = isProd
       ? 'https://api.midtrans.com/v2/charge'
       : 'https://api.sandbox.midtrans.com/v2/charge';
@@ -138,7 +143,6 @@ export async function POST(req: NextRequest) {
     const qrAction = actions.find((a) => a.name === 'generate-qr-code');
     const qrImageUrl = qrAction?.url || null;
 
-    // 3. Simpan catatan transaksi ke tabel payments dengan status pending
     const { error: insertPayError } = await supabaseAdmin.from('payments').insert({
       order_id: orderId,
       event_id: event.id,

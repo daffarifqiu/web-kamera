@@ -4,10 +4,11 @@ import { createClient } from '@supabase/supabase-js';
 import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
+function getSupabaseAdmin() {
+  const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim().replace(/^["']+|["']+$/g, '').replace(/\/+$/, '');
+  const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim().replace(/^["']+|["']+$/g, '');
+  return createClient(url, key);
+}
 
 const r2Client = new S3Client({
   region: 'auto',
@@ -26,13 +27,13 @@ async function verifyHostOwnership(req: NextRequest, slug: string) {
   const {
     data: { user },
     error: authError,
-  } = await supabaseAdmin.auth.getUser(token);
+  } = await getSupabaseAdmin().auth.getUser(token);
 
   if (authError || !user) {
     return { error: 'INVALID_TOKEN', status: 401 };
   }
 
-  const { data: event, error: eventError } = await supabaseAdmin
+  const { data: event, error: eventError } = await getSupabaseAdmin()
     .from('events')
     .select(
       'id, owner_id, slug, title, event_date, package_tier, max_guests, guest_gallery_mode, expires_at'
@@ -71,11 +72,11 @@ export async function GET(
 
     const [{ count: activeGuestsCount }, { data: photos, error: photosError }] =
       await Promise.all([
-        supabaseAdmin
+        getSupabaseAdmin()
           .from('guest_sessions')
           .select('id', { count: 'exact', head: true })
           .eq('event_id', event.id),
-        supabaseAdmin
+        getSupabaseAdmin()
           .from('photos')
           .select('id, r2_object_key, r2_preview_key, filter_used, is_hidden, created_at')
           .eq('event_id', event.id)
@@ -169,7 +170,7 @@ export async function PATCH(
 
     // Opsi 1: Ubah mode privasi galeri tamu ('own_only' vs 'all_photos')
     if (body.guestGalleryMode === 'own_only' || body.guestGalleryMode === 'all_photos') {
-      const { error } = await supabaseAdmin
+      const { error } = await getSupabaseAdmin()
         .from('events')
         .update({ guest_gallery_mode: body.guestGalleryMode })
         .eq('id', event.id);
@@ -182,7 +183,7 @@ export async function PATCH(
 
     // Opsi 2: Sembunyikan / tampilkan foto tertentu
     if (typeof body.photoId === 'string' && typeof body.isHidden === 'boolean') {
-      const { error } = await supabaseAdmin
+      const { error } = await getSupabaseAdmin()
         .from('photos')
         .update({ is_hidden: body.isHidden })
         .eq('id', body.photoId)
