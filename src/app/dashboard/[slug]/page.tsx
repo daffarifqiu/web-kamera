@@ -42,9 +42,44 @@ interface DashboardResponse {
   photos: PhotoItem[];
 }
 
+interface QrisCheckoutSession {
+  orderId: string;
+  packageName: string;
+  amount: number;
+  qrImageUrl: string | null;
+  expiryTime: string | null;
+}
+
 type GalleryFetchResult =
   | { ok: true; data: DashboardResponse }
   | { ok: false; error: string };
+
+const UPGRADE_PACKAGES = [
+  {
+    tier: 'intimate',
+    name: 'Paket Intimate',
+    priceLabel: 'Rp 149.000',
+    guestsLabel: 'Maksimal 50 Tamu',
+    shotsLabel: '25 Jepretan / Tamu (Total 1.250 Foto HD)',
+    durationLabel: 'Masa aktif diperpanjang +7 Hari',
+  },
+  {
+    tier: 'grand',
+    name: 'Paket Grand Wedding',
+    priceLabel: 'Rp 299.000',
+    guestsLabel: 'Maksimal 150 Tamu',
+    shotsLabel: '30 Jepretan / Tamu (Total 4.500 Foto HD)',
+    durationLabel: 'Masa aktif diperpanjang +14 Hari',
+  },
+  {
+    tier: 'unlimited',
+    name: 'Paket Unlimited Event',
+    priceLabel: 'Rp 499.000',
+    guestsLabel: 'Maksimal 500 Tamu',
+    shotsLabel: '50 Jepretan / Tamu (Total 25.000 Foto HD)',
+    durationLabel: 'Masa aktif diperpanjang +30 Hari',
+  },
+];
 
 async function fetchGalleryFromApi(
   accessToken: string,
@@ -100,6 +135,13 @@ export default function HostGalleryDashboardPage() {
   // State Lightbox HD Modal
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 
+  // State Modal Upgrade Paket & QRIS Midtrans
+  const [showUpgradeModal, setShowUpgradeModal] = useState<boolean>(false);
+  const [creatingCheckoutTier, setCreatingCheckoutTier] = useState<string | null>(null);
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [qrisSession, setQrisSession] = useState<QrisCheckoutSession | null>(null);
+  const [upgradeSuccessBanner, setUpgradeSuccessBanner] = useState<string | null>(null);
+
   const accessToken = session?.access_token;
 
   useEffect(() => {
@@ -142,6 +184,41 @@ export default function HostGalleryDashboardPage() {
     };
   }, [accessToken, slug]);
 
+  // Polling otomatis setiap 4 detik saat QRIS ditampilkan untuk mendeteksi pelunasan webhook
+  useEffect(() => {
+    if (!showUpgradeModal || !qrisSession || !accessToken || !slug) return;
+
+    const baselineTier = data?.event.package_tier;
+    const baselineGuests = data?.event.max_guests;
+
+    const intervalId = window.setInterval(async () => {
+      const result = await fetchGalleryFromApi(accessToken, slug);
+      if (result.ok) {
+        const updated = result.data;
+        if (
+          updated.event.package_tier !== baselineTier ||
+          updated.event.max_guests !== baselineGuests
+        ) {
+          setData(updated);
+          setQrisSession(null);
+          setShowUpgradeModal(false);
+          setUpgradeSuccessBanner(
+            `Upgrade berhasil! Paket ${updated.event.package_tier.toUpperCase()} (${updated.event.max_guests} tamu) sudah aktif.`
+          );
+        }
+      }
+    }, 4000);
+
+    return () => window.clearInterval(intervalId);
+  }, [
+    showUpgradeModal,
+    qrisSession,
+    accessToken,
+    slug,
+    data?.event.package_tier,
+    data?.event.max_guests,
+  ]);
+
   const handleManualRefresh = async () => {
     if (!accessToken || !slug) return;
     setIsLoadingData(true);
@@ -162,7 +239,6 @@ export default function HostGalleryDashboardPage() {
     return true;
   });
 
-  // Navigasi keyboard (Panah Kiri/Kanan & ESC) saat Lightbox HD terbuka
   useEffect(() => {
     if (lightboxIndex === null) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -193,6 +269,41 @@ export default function HostGalleryDashboardPage() {
     void navigator.clipboard.writeText(guestUrl);
     setCopiedLink(true);
     window.setTimeout(() => setCopiedLink(false), 2000);
+  };
+
+  const handleStartQrisUpgrade = async (packageTier: string) => {
+    if (!accessToken || !slug) return;
+    setCreatingCheckoutTier(packageTier);
+    setCheckoutError(null);
+
+    try {
+      const res = await fetch('/api/payments/checkout', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ slug, packageTier }),
+      });
+
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        setCheckoutError(json.error || 'Gagal membuat transaksi QRIS.');
+        return;
+      }
+
+      setQrisSession({
+        orderId: json.orderId,
+        packageName: json.packageName,
+        amount: json.amount,
+        qrImageUrl: json.qrImageUrl,
+        expiryTime: json.expiryTime,
+      });
+    } catch {
+      setCheckoutError('Gangguan jaringan saat membuat kode QRIS.');
+    } finally {
+      setCreatingCheckoutTier(null);
+    }
   };
 
   const handleChangeGuestMode = async (mode: 'own_only' | 'all_photos') => {
@@ -265,7 +376,6 @@ export default function HostGalleryDashboardPage() {
     }
   };
 
-  // Mengemas file Master Original HD (tanpa kompresi) ke dalam 1 file .ZIP
   const downloadPhotosAsZip = async (targetPhotos: PhotoItem[], zipSuffix: string) => {
     if (!slug || targetPhotos.length === 0) return;
 
@@ -356,10 +466,24 @@ export default function HostGalleryDashboardPage() {
   return (
     <main className="min-h-screen bg-neutral-950 text-white p-4 md:p-8">
       <div className="max-w-5xl mx-auto space-y-6">
+        {/* Banner Notifikasi Sukses Upgrade */}
+        {upgradeSuccessBanner && (
+          <div className="bg-emerald-950/70 border border-emerald-500/60 rounded-2xl p-4 flex items-center justify-between gap-3 text-xs text-emerald-300">
+            <p className="font-semibold">{upgradeSuccessBanner}</p>
+            <button
+              type="button"
+              onClick={() => setUpgradeSuccessBanner(null)}
+              className="px-2.5 py-1 bg-emerald-500/20 rounded-lg text-emerald-200"
+            >
+              Tutup
+            </button>
+          </div>
+        )}
+
         {/* Header & Tombol Aksi Utama */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-neutral-900 border border-neutral-800 rounded-2xl p-5">
           <div className="space-y-1">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs uppercase tracking-widest text-amber-400 font-semibold">
                 Dashboard Pengantin
               </span>
@@ -369,6 +493,17 @@ export default function HostGalleryDashboardPage() {
                   {data.event.max_guests} Tamu)
                 </span>
               )}
+              <button
+                type="button"
+                onClick={() => {
+                  setQrisSession(null);
+                  setCheckoutError(null);
+                  setShowUpgradeModal(true);
+                }}
+                className="text-[11px] bg-emerald-500 hover:bg-emerald-400 text-black font-bold px-2.5 py-0.5 rounded transition"
+              >
+                Upgrade Kuota Tamu
+              </button>
             </div>
             <h1 className="text-2xl font-bold">{data?.event.title || 'Memuat...'}</h1>
             <div className="flex flex-wrap items-center gap-3 text-xs text-neutral-400 pt-0.5">
@@ -605,13 +740,136 @@ export default function HostGalleryDashboardPage() {
         )}
       </div>
 
+      {/* MODAL UPGRADE PAKET & PEMBAYARAN QRIS MIDTRANS */}
+      {showUpgradeModal && (
+        <div
+          onClick={() => setShowUpgradeModal(false)}
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-2xl bg-neutral-900 border border-neutral-800 rounded-2xl p-6 space-y-5 shadow-2xl my-auto"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="text-xs uppercase tracking-wider text-amber-400 font-bold">
+                  Upgrade Kapasitas Acara
+                </span>
+                <h2 className="text-xl font-bold mt-0.5">
+                  {qrisSession ? 'Scan QRIS untuk Menyelesaikan Pembayaran' : 'Pilih Paket Acara'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowUpgradeModal(false)}
+                className="px-3 py-1.5 bg-neutral-800 hover:bg-neutral-700 rounded-lg text-xs font-semibold"
+              >
+                Tutup
+              </button>
+            </div>
+
+            {checkoutError && (
+              <p className="text-xs text-red-400 bg-red-950/50 border border-red-800 p-3 rounded-xl">
+                {checkoutError}
+              </p>
+            )}
+
+            {qrisSession ? (
+              <div className="bg-neutral-950 border border-neutral-800 rounded-2xl p-6 text-center space-y-4">
+                <div>
+                  <p className="text-xs text-neutral-400">{qrisSession.packageName}</p>
+                  <p className="text-2xl font-extrabold text-amber-400 mt-0.5">
+                    Rp {qrisSession.amount.toLocaleString('id-ID')}
+                  </p>
+                  <p className="text-[11px] font-mono text-neutral-500 mt-1">
+                    Order ID: {qrisSession.orderId}
+                  </p>
+                </div>
+
+                {qrisSession.qrImageUrl ? (
+                  <div className="bg-white p-3 rounded-2xl inline-block mx-auto shadow-lg">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={qrisSession.qrImageUrl}
+                      alt="QRIS Pembayaran"
+                      className="w-56 h-56 object-contain"
+                    />
+                  </div>
+                ) : (
+                  <p className="text-xs text-amber-400">
+                    QRIS berhasil dibuat, namun URL gambar tidak tersedia dari Midtrans.
+                  </p>
+                )}
+
+                <p className="text-xs text-neutral-300 max-w-md mx-auto leading-relaxed">
+                  Scan kode QRIS di atas menggunakan aplikasi <strong>BCA, Mandiri, BNI, BRI, GoPay, OVO, DANA, atau ShopeePay</strong>. Kuota acara akan aktif otomatis setelah pembayaran berhasil.
+                </p>
+
+                <div className="flex items-center justify-center gap-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setQrisSession(null)}
+                    className="px-4 py-2 bg-neutral-800 hover:bg-neutral-700 rounded-xl text-xs font-semibold"
+                  >
+                    Ganti Paket
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleManualRefresh()}
+                    className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-black rounded-xl text-xs font-bold"
+                  >
+                    Cek Status Pembayaran
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {UPGRADE_PACKAGES.map((pkg) => {
+                  const isCurrent = data?.event.package_tier === pkg.tier;
+                  return (
+                    <div
+                      key={pkg.tier}
+                      className="bg-neutral-950 border border-neutral-800 rounded-xl p-4 flex flex-col justify-between space-y-4"
+                    >
+                      <div className="space-y-2">
+                        <p className="text-xs font-bold uppercase text-amber-400">
+                          {pkg.name}
+                        </p>
+                        <p className="text-xl font-extrabold text-white">{pkg.priceLabel}</p>
+                        <div className="space-y-1 pt-2 border-t border-neutral-800 text-xs text-neutral-300">
+                          <p className="font-semibold text-white">{pkg.guestsLabel}</p>
+                          <p>{pkg.shotsLabel}</p>
+                          <p className="text-neutral-400">{pkg.durationLabel}</p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={Boolean(creatingCheckoutTier)}
+                        onClick={() => void handleStartQrisUpgrade(pkg.tier)}
+                        className="w-full py-2.5 bg-amber-500 hover:bg-amber-400 text-black font-bold rounded-lg text-xs transition disabled:opacity-40"
+                      >
+                        {creatingCheckoutTier === pkg.tier
+                          ? 'Membuat QRIS...'
+                          : isCurrent
+                          ? 'Perpanjang Paket Ini'
+                          : 'Bayar via QRIS'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* LIGHTBOX HD MODAL: TAMPILAN RESOLUSI ASLI TANPA KOMPRESI */}
       {lightboxIndex !== null && filteredPhotos[lightboxIndex] && (
         <div
           onClick={() => setLightboxIndex(null)}
           className="fixed inset-0 z-50 bg-black/95 backdrop-blur-sm flex flex-col justify-between p-4 md:p-6"
         >
-          {/* Top Bar Lightbox */}
           <div
             onClick={(e) => e.stopPropagation()}
             className="max-w-4xl w-full mx-auto flex items-center justify-between text-xs text-neutral-300"
@@ -634,7 +892,6 @@ export default function HostGalleryDashboardPage() {
             </button>
           </div>
 
-          {/* Foto Resolusi Asli + Tombol Geser */}
           <div
             onClick={(e) => e.stopPropagation()}
             className="relative flex-1 flex items-center justify-center my-4 min-h-0"
@@ -669,7 +926,6 @@ export default function HostGalleryDashboardPage() {
             )}
           </div>
 
-          {/* Bottom Bar: Unduh Kualitas Asli & Moderasi */}
           <div
             onClick={(e) => e.stopPropagation()}
             className="max-w-md w-full mx-auto flex items-center justify-center gap-3 pb-2"
