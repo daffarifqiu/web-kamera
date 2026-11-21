@@ -1,7 +1,7 @@
 // Lokasi: src/app/e/[slug]/page.tsx
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import DisposableCamera from '@/components/DisposableCamera';
 import { getAllQueuedPhotos } from '@/lib/offlineQueue';
@@ -26,7 +26,7 @@ interface GuestPhotoItem {
   downloadUrl: string;
 }
 
-export default function GuestEventPage() {
+function GuestEventContent() {
   const params = useParams<{ slug: string }>();
   const slug = Array.isArray(params?.slug) ? params.slug[0] : params?.slug;
 
@@ -356,5 +356,19 @@ export default function GuestEventPage() {
         </div>
       )}
     </main>
+  );
+}
+
+export default function GuestEventPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="min-h-screen bg-neutral-950 text-white flex items-center justify-center">
+          <p className="text-sm text-neutral-400">Menyiapkan kamera...</p>
+        </main>
+      }
+    >
+      <GuestEventContent />
+    </Suspense>
   );
 }

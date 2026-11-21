@@ -1,7 +1,7 @@
 // Lokasi: src/app/dashboard/[slug]/page.tsx
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { createClient, Session } from '@supabase/supabase-js';
 import JSZip from 'jszip';
@@ -110,7 +110,7 @@ async function fetchGalleryFromApi(
   }
 }
 
-export default function HostGalleryDashboardPage() {
+function HostGalleryDashboardContent() {
   const params = useParams<{ slug: string }>();
   const slug = Array.isArray(params?.slug) ? params.slug[0] : params?.slug;
 
@@ -127,15 +127,12 @@ export default function HostGalleryDashboardPage() {
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState<boolean>(false);
 
-  // State Mode Pilih Foto & Download ZIP
   const [isSelectMode, setIsSelectMode] = useState<boolean>(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [zipProgress, setZipProgress] = useState<string | null>(null);
 
-  // State Lightbox HD Modal
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 
-  // State Modal Upgrade Paket & QRIS Midtrans
   const [showUpgradeModal, setShowUpgradeModal] = useState<boolean>(false);
   const [creatingCheckoutTier, setCreatingCheckoutTier] = useState<string | null>(null);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
@@ -184,7 +181,6 @@ export default function HostGalleryDashboardPage() {
     };
   }, [accessToken, slug]);
 
-  // Polling otomatis setiap 4 detik saat QRIS ditampilkan untuk mendeteksi pelunasan webhook
   useEffect(() => {
     if (!showUpgradeModal || !qrisSession || !accessToken || !slug) return;
 
@@ -466,7 +462,6 @@ export default function HostGalleryDashboardPage() {
   return (
     <main className="min-h-screen bg-neutral-950 text-white p-4 md:p-8">
       <div className="max-w-5xl mx-auto space-y-6">
-        {/* Banner Notifikasi Sukses Upgrade */}
         {upgradeSuccessBanner && (
           <div className="bg-emerald-950/70 border border-emerald-500/60 rounded-2xl p-4 flex items-center justify-between gap-3 text-xs text-emerald-300">
             <p className="font-semibold">{upgradeSuccessBanner}</p>
@@ -480,7 +475,6 @@ export default function HostGalleryDashboardPage() {
           </div>
         )}
 
-        {/* Header & Tombol Aksi Utama */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-neutral-900 border border-neutral-800 rounded-2xl p-5">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -561,7 +555,6 @@ export default function HostGalleryDashboardPage() {
           </div>
         </div>
 
-        {/* Saklar Pengaturan Privasi Galeri Tamu */}
         {data && (
           <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="space-y-1">
@@ -599,7 +592,6 @@ export default function HostGalleryDashboardPage() {
           </div>
         )}
 
-        {/* Toolbar Aksi Saat Mode Pilih Foto Aktif */}
         {isSelectMode && (
           <div className="sticky top-3 z-30 bg-neutral-900/95 backdrop-blur border border-amber-500/50 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 shadow-xl">
             <div className="flex items-center gap-3">
@@ -626,7 +618,6 @@ export default function HostGalleryDashboardPage() {
           </div>
         )}
 
-        {/* Filter Tab */}
         <div className="flex gap-2 border-b border-neutral-800 pb-3">
           {[
             { key: 'all', label: `Semua (${data?.stats.totalPhotos || 0})` },
@@ -648,7 +639,6 @@ export default function HostGalleryDashboardPage() {
           ))}
         </div>
 
-        {/* Grid Foto Galeri */}
         {fetchError && <p className="text-sm text-red-400">{fetchError}</p>}
         {isLoadingData ? (
           <p className="text-sm text-neutral-400 py-12 text-center">Memuat galeri...</p>
@@ -740,7 +730,6 @@ export default function HostGalleryDashboardPage() {
         )}
       </div>
 
-      {/* MODAL UPGRADE PAKET & PEMBAYARAN QRIS MIDTRANS */}
       {showUpgradeModal && (
         <div
           onClick={() => setShowUpgradeModal(false)}
@@ -864,7 +853,6 @@ export default function HostGalleryDashboardPage() {
         </div>
       )}
 
-      {/* LIGHTBOX HD MODAL: TAMPILAN RESOLUSI ASLI TANPA KOMPRESI */}
       {lightboxIndex !== null && filteredPhotos[lightboxIndex] && (
         <div
           onClick={() => setLightboxIndex(null)}
@@ -954,5 +942,19 @@ export default function HostGalleryDashboardPage() {
         </div>
       )}
     </main>
+  );
+}
+
+export default function HostGalleryDashboardPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="min-h-screen bg-neutral-950 text-white flex items-center justify-center">
+          <p className="text-sm text-neutral-400">Memuat dashboard pengantin...</p>
+        </main>
+      }
+    >
+      <HostGalleryDashboardContent />
+    </Suspense>
   );
 }

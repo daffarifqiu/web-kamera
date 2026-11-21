@@ -1,7 +1,7 @@
 // Lokasi: src/app/page.tsx
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@supabase/supabase-js';
@@ -92,9 +92,7 @@ export default function HomeLandingPage() {
   const [title, setTitle] = useState<string>('');
   const [slug, setSlug] = useState<string>('');
   const [slugEditedManually, setSlugEditedManually] = useState<boolean>(false);
-  const [eventDate, setEventDate] = useState<string>(() =>
-    new Date().toISOString().slice(0, 10)
-  );
+  const [eventDate, setEventDate] = useState<string>('');
   const [email, setEmail] = useState<string>('');
   const [password, setPassword] = useState<string>('');
 
@@ -106,6 +104,13 @@ export default function HomeLandingPage() {
   // Pintasan buka dashboard untuk acara yang sudah ada
   const [showExistingLookup, setShowExistingLookup] = useState<boolean>(false);
   const [existingSlug, setExistingSlug] = useState<string>('');
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setEventDate(new Date().toISOString().slice(0, 10));
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const handleTitleChange = (value: string) => {
     setTitle(value);
@@ -565,7 +570,7 @@ export default function HomeLandingPage() {
 
       {/* Footer */}
       <footer className="border-t border-neutral-900 py-8 px-4 text-center text-xs text-neutral-500">
-        <p>© {new Date().getFullYear()} DispoCam — Kamera Film Digital Acara & Pernikahan.</p>
+        <p>© 2026 DispoCam — Kamera Film Digital Acara & Pernikahan.</p>
       </footer>
     </main>
   );

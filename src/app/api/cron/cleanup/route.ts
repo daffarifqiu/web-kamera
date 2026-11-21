@@ -83,7 +83,7 @@ export async function GET(req: NextRequest) {
     }
 
     const allKeys = Array.from(uniqueKeys);
-    const BATCH_SIZE = 1000; // Batas maksimal DeleteObjects S3/R2 per panggilan
+    const BATCH_SIZE = 1000;
 
     for (let i = 0; i < allKeys.length; i += BATCH_SIZE) {
       const chunk = allKeys.slice(i, i + BATCH_SIZE);
@@ -98,7 +98,7 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    // 5. Hapus record foto dari tabel photos (riwayat events & payments tetap aman)
+    // 5. Hapus record foto dari tabel photos
     const photoIds = expiredPhotos.map((p) => p.id);
     const { error: deleteDbError } = await supabaseAdmin
       .from('photos')
@@ -133,7 +133,15 @@ export async function GET(req: NextRequest) {
       deletedPhotos: photoIds.length,
       deletedR2Objects: allKeys.length,
     });
-  } catch (err) {
+  } catch (err: unknown) {
+    if (
+      typeof err === 'object' &&
+      err !== null &&
+      'digest' in err &&
+      (err as { digest?: string }).digest === 'NEXT_PRERENDER_INTERRUPTED'
+    ) {
+      throw err;
+    }
     console.error('Cron cleanup error:', err);
     return NextResponse.json({ error: 'CRON_SERVER_ERROR' }, { status: 500 });
   }
