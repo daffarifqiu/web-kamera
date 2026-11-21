@@ -2,15 +2,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
-
-const supabasePublic = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-);
+function cleanEnvValue(raw?: string): string {
+  return (raw || '')
+    .trim()
+    .replace(/^["']+|["']+$/g, '')
+    .replace(/\/+$/, '');
+}
 
 function sanitizeSlug(raw: string): string {
   return raw
@@ -25,6 +22,39 @@ function sanitizeSlug(raw: string): string {
 
 export async function POST(req: NextRequest) {
   try {
+    const supabaseUrl = cleanEnvValue(process.env.NEXT_PUBLIC_SUPABASE_URL);
+    const anonKey = cleanEnvValue(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
+    const serviceRoleKey = cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY);
+
+    // Validasi format URL Supabase sebelum memanggil SDK
+    if (
+      !supabaseUrl ||
+      !supabaseUrl.startsWith('https://') ||
+      supabaseUrl.includes('supabase.com/dashboard')
+    ) {
+      return NextResponse.json(
+        {
+          error: `Konfigurasi NEXT_PUBLIC_SUPABASE_URL di Vercel belum tepat (terbaca: "${
+            supabaseUrl || 'KOSONG'
+          }"). Gunakan Project URL berformat https://xxxx.supabase.co`,
+        },
+        { status: 500 }
+      );
+    }
+
+    if (!serviceRoleKey || !anonKey) {
+      return NextResponse.json(
+        {
+          error:
+            'SUPABASE_SERVICE_ROLE_KEY atau NEXT_PUBLIC_SUPABASE_ANON_KEY belum terisi di Vercel.',
+        },
+        { status: 500 }
+      );
+    }
+
+    const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey);
+    const supabasePublic = createClient(supabaseUrl, anonKey);
+
     const body = await req.json();
     const rawTitle = typeof body.title === 'string' ? body.title.trim() : '';
     const rawSlug = typeof body.slug === 'string' ? body.slug : rawTitle;
@@ -43,7 +73,7 @@ export async function POST(req: NextRequest) {
     const cleanSlug = sanitizeSlug(rawSlug);
     if (cleanSlug.length < 3) {
       return NextResponse.json(
-        { error: 'Link acara minimal 3 huruf/angka.' },
+        { error: 'Link acara minimal 3 huruf atau angka.' },
         { status: 400 }
       );
     }
@@ -63,11 +93,18 @@ export async function POST(req: NextRequest) {
     }
 
     // 1. Cek apakah slug sudah dipakai acara lain
-    const { data: existingEvent } = await supabaseAdmin
+    const { data: existingEvent, error: slugCheckError } = await supabaseAdmin
       .from('events')
       .select('id')
       .eq('slug', cleanSlug)
       .maybeSingle();
+
+    if (slugCheckError) {
+      return NextResponse.json(
+        { error: `Gagal memeriksa database (${slugCheckError.message}).` },
+        { status: 500 }
+      );
+    }
 
     if (existingEvent) {
       return NextResponse.json(
@@ -76,7 +113,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. Buat akun pengantin baru
+    // 2. Buat akun pengantin baru (atau verifikasi jika email sudah terdaftar)
     let ownerId: string | null = null;
     const { data: createdUser, error: createUserError } =
       await supabaseAdmin.auth.admin.createUser({
@@ -107,9 +144,8 @@ export async function POST(req: NextRequest) {
         }
         ownerId = signInData.user.id;
       } else {
-        console.error('Supabase createUser error:', createUserError);
         return NextResponse.json(
-          { error: `Gagal membuat akun pengantin (${createUserError.message}).` },
+          { error: `Gagal membuat akun pengantin: ${createUserError.message}` },
           { status: 500 }
         );
       }
@@ -122,7 +158,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 3. Hitung masa aktif Free Trial (berlaku hingga 3 hari setelah tanggal acara)
+    // 3. Hitung masa aktif Free Trial (berlaku hingga H+3 acara)
     const parsedDate = eventDate ? Date.parse(eventDate) : Date.now();
     const baseTimestamp = Number.isNaN(parsedDate)
       ? Date.now()
@@ -147,14 +183,13 @@ export async function POST(req: NextRequest) {
       .single();
 
     if (insertError || !newEvent) {
-      console.error('Insert event error:', insertError);
       return NextResponse.json(
-        { error: `Gagal menyimpan data acara (${insertError?.message || 'unknown'}).` },
+        { error: `Gagal menyimpan data acara: ${insertError?.message || 'unknown'}` },
         { status: 500 }
       );
     }
 
-    // 5. Catat aktivitas ke system_logs
+    // 5. Catat aktivitas ke system_logs (non-blocking)
     await supabaseAdmin.from('system_logs').insert({
       level: 'info',
       source: 'event-create',
@@ -168,9 +203,9 @@ export async function POST(req: NextRequest) {
       title: newEvent.title,
     });
   } catch (err) {
-    console.error('Create event API error:', err);
+    const detail = err instanceof Error ? err.message : 'Unknown error';
     return NextResponse.json(
-      { error: 'Terjadi kesalahan pada server.' },
+      { error: `Terjadi kesalahan pada server: ${detail}` },
       { status: 500 }
     );
   }
