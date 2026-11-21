@@ -6,10 +6,15 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@supabase/supabase-js';
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-);
+let cachedSupabase: ReturnType<typeof createClient> | null = null;
+function getSupabase() {
+  if (!cachedSupabase) {
+    const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co').trim().replace(/^["']+|["']+$/g, '').replace(/\/+$/, '');
+    const key = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder-key').trim().replace(/^["']+|["']+$/g, '');
+    cachedSupabase = createClient(url, key);
+  }
+  return cachedSupabase;
+}
 
 interface CreatedEventResult {
   slug: string;
@@ -149,7 +154,7 @@ export default function HomeLandingPage() {
       }
 
       // Login otomatis di browser pengantin agar langsung masuk ke dashboard tanpa login ulang
-      await supabase.auth.signInWithPassword({
+      await getSupabase().auth.signInWithPassword({
         email: email.trim().toLowerCase(),
         password,
       });

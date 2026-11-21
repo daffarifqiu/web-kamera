@@ -4,10 +4,15 @@
 import React, { useEffect, useState } from 'react';
 import { createClient, Session } from '@supabase/supabase-js';
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-);
+let cachedSupabase: ReturnType<typeof createClient> | null = null;
+function getSupabase() {
+  if (!cachedSupabase) {
+    const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co').trim().replace(/^["']+|["']+$/g, '').replace(/\/+$/, '');
+    const key = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder-key').trim().replace(/^["']+|["']+$/g, '');
+    cachedSupabase = createClient(url, key);
+  }
+  return cachedSupabase;
+}
 
 interface AdminSummary {
   totalRevenue: number;
@@ -152,14 +157,14 @@ export default function AdminOwnerDashboardPage() {
   const accessToken = session?.access_token;
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session: current } }) => {
+    getSupabase().auth.getSession().then(({ data: { session: current } }) => {
       setSession(current);
       setAuthLoading(false);
     });
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_ev, updated) => {
+    } = getSupabase().auth.onAuthStateChange((_ev, updated) => {
       setSession(updated);
     });
 
@@ -208,7 +213,7 @@ export default function AdminOwnerDashboardPage() {
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    const { error } = await getSupabase().auth.signInWithPassword({ email, password });
     if (error) setLoginError('Email atau password admin salah.');
   };
 
@@ -414,7 +419,7 @@ export default function AdminOwnerDashboardPage() {
             </button>
             <button
               type="button"
-              onClick={() => supabase.auth.signOut()}
+              onClick={() => getSupabase().auth.signOut()}
               className="px-3.5 py-2 text-xs text-neutral-400 hover:text-white"
             >
               Keluar
