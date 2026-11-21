@@ -1,7 +1,13 @@
 // Lokasi: src/hooks/usePhotoUploadQueue.ts
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {
   getAllQueuedPhotos,
   incrementRetryCount,
@@ -13,13 +19,35 @@ interface UsePhotoUploadQueueOptions {
   onRemainingShotsSync?: (remainingShots: number) => void;
 }
 
+function subscribeOnlineStatus(callback: () => void) {
+  window.addEventListener('online', callback);
+  window.addEventListener('offline', callback);
+  return () => {
+    window.removeEventListener('online', callback);
+    window.removeEventListener('offline', callback);
+  };
+}
+
+function getOnlineSnapshot() {
+  return typeof navigator !== 'undefined' ? navigator.onLine : true;
+}
+
+function getServerOnlineSnapshot() {
+  return true;
+}
+
 export function usePhotoUploadQueue({
   slug,
   onRemainingShotsSync,
 }: UsePhotoUploadQueueOptions) {
   const [pendingCount, setPendingCount] = useState<number>(0);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
-  const [isOnline, setIsOnline] = useState<boolean>(true);
+
+  const isOnline = useSyncExternalStore(
+    subscribeOnlineStatus,
+    getOnlineSnapshot,
+    getServerOnlineSnapshot
+  );
 
   const isProcessingRef = useRef<boolean>(false);
   const onRemainingRef = useRef(onRemainingShotsSync);
@@ -42,7 +70,6 @@ export function usePhotoUploadQueue({
   const processQueue = useCallback(async () => {
     if (!slug || isProcessingRef.current) return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setIsOnline(false);
       return;
     }
 
@@ -55,7 +82,6 @@ export function usePhotoUploadQueue({
 
       for (const item of queue) {
         if (typeof navigator !== 'undefined' && !navigator.onLine) {
-          setIsOnline(false);
           break;
         }
 
@@ -127,16 +153,12 @@ export function usePhotoUploadQueue({
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    setIsOnline(navigator.onLine);
-    void processQueue();
+    const initialTimer = window.setTimeout(() => {
+      void processQueue();
+    }, 0);
 
     const handleOnline = () => {
-      setIsOnline(true);
       void processQueue();
-    };
-
-    const handleOffline = () => {
-      setIsOnline(false);
     };
 
     const handleQueueUpdated = () => {
@@ -147,7 +169,6 @@ export function usePhotoUploadQueue({
     };
 
     window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
     window.addEventListener('dispo-queue-updated', handleQueueUpdated);
 
     // Pengecekan berkala setiap 12 detik untuk mencoba ulang antrean yang tertunda
@@ -158,8 +179,8 @@ export function usePhotoUploadQueue({
     }, 12000);
 
     return () => {
+      window.clearTimeout(initialTimer);
       window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
       window.removeEventListener('dispo-queue-updated', handleQueueUpdated);
       window.clearInterval(intervalId);
     };
