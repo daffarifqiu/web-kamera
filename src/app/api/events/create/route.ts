@@ -76,7 +76,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. Buat akun pengantin baru (langsung aktif tanpa tunggu verifikasi email)
+    // 2. Buat akun pengantin baru
     let ownerId: string | null = null;
     const { data: createdUser, error: createUserError } =
       await supabaseAdmin.auth.admin.createUser({
@@ -90,7 +90,6 @@ export async function POST(req: NextRequest) {
     } else if (createUserError) {
       const msg = createUserError.message.toLowerCase();
       if (msg.includes('already') || msg.includes('registered') || msg.includes('exists')) {
-        // Jika email sudah terdaftar, cocokkan password agar bisa membuat acara tambahan
         const { data: signInData, error: signInError } =
           await supabasePublic.auth.signInWithPassword({
             email: cleanEmail,
@@ -108,8 +107,9 @@ export async function POST(req: NextRequest) {
         }
         ownerId = signInData.user.id;
       } else {
+        console.error('Supabase createUser error:', createUserError);
         return NextResponse.json(
-          { error: 'Gagal membuat akun pengantin. Silakan coba lagi.' },
+          { error: `Gagal membuat akun pengantin (${createUserError.message}).` },
           { status: 500 }
         );
       }
@@ -149,7 +149,7 @@ export async function POST(req: NextRequest) {
     if (insertError || !newEvent) {
       console.error('Insert event error:', insertError);
       return NextResponse.json(
-        { error: 'Gagal menyimpan data acara ke database.' },
+        { error: `Gagal menyimpan data acara (${insertError?.message || 'unknown'}).` },
         { status: 500 }
       );
     }
