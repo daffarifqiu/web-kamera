@@ -32,16 +32,16 @@ function getR2Client() {
 }
 
 export async function GET(req: NextRequest) {
+  const searchParams = req.nextUrl.searchParams;
+  const photoId = searchParams.get('id') || '';
+  const variant = searchParams.get('variant') || 'preview';
+  const isDownload = searchParams.get('download') === '1';
+
+  if (!photoId) {
+    return NextResponse.json({ error: 'MISSING_PHOTO_ID' }, { status: 400 });
+  }
+
   try {
-    const { searchParams } = new URL(req.url);
-    const photoId = searchParams.get('id') || '';
-    const variant = searchParams.get('variant') || 'preview'; // 'preview' | 'original'
-    const isDownload = searchParams.get('download') === '1';
-
-    if (!photoId) {
-      return NextResponse.json({ error: 'MISSING_PHOTO_ID' }, { status: 400 });
-    }
-
     const supabaseAdmin = getSupabaseAdmin();
     const { data: photo, error } = await supabaseAdmin
       .from('photos')

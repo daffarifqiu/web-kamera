@@ -41,6 +41,7 @@ export function usePhotoUploadQueue({
 }: UsePhotoUploadQueueOptions) {
   const [pendingCount, setPendingCount] = useState<number>(0);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [lastUploadError, setLastUploadError] = useState<string | null>(null);
 
   const isOnline = useSyncExternalStore(
     subscribeOnlineStatus,
@@ -66,6 +67,16 @@ export function usePhotoUploadQueue({
     }
   }, [slug]);
 
+  const clearStuckQueue = useCallback(async () => {
+    if (!slug) return;
+    const items = await getAllQueuedPhotos(slug);
+    for (const item of items) {
+      await removeQueuedPhoto(item.id);
+    }
+    setLastUploadError(null);
+    await refreshPendingCount();
+  }, [slug, refreshPendingCount]);
+
   const processQueue = useCallback(async () => {
     if (!slug || isProcessingRef.current) return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -82,6 +93,14 @@ export function usePhotoUploadQueue({
       for (const item of queue) {
         if (typeof navigator !== 'undefined' && !navigator.onLine) {
           break;
+        }
+
+        // Buang item lama yang terlalu besar (> 4.2MB) agar tidak menyumbat Vercel 4.5MB limit
+        if (item.originalBlob && item.originalBlob.size > 4_200_000) {
+          await removeQueuedPhoto(item.id);
+          await refreshPendingCount();
+          setLastUploadError('Foto lama terlalu besar dihapus dari antrean. Silakan jepret ulang.');
+          continue;
         }
 
         try {
@@ -110,25 +129,35 @@ export function usePhotoUploadQueue({
             body: formData,
           });
 
-          if (uploadRes.status === 403 || uploadRes.status === 404) {
+          if (uploadRes.status === 403 || uploadRes.status === 404 || uploadRes.status === 413) {
             await removeQueuedPhoto(item.id);
             await refreshPendingCount();
+            if (uploadRes.status === 413) {
+              setLastUploadError('Ukuran foto melebihi batas server.');
+            }
             continue;
           }
 
           if (!uploadRes.ok) {
-            throw new Error(`Upload error: ${uploadRes.status}`);
+            let serverMsg = `HTTP ${uploadRes.status}`;
+            try {
+              const errJson = await uploadRes.json();
+              if (errJson?.error) serverMsg = errJson.error;
+            } catch {}
+            throw new Error(serverMsg);
           }
 
           const { remainingShots } = await uploadRes.json();
 
+          setLastUploadError(null);
           await removeQueuedPhoto(item.id);
           await refreshPendingCount();
 
           if (typeof remainingShots === 'number' && onRemainingRef.current) {
             onRemainingRef.current(remainingShots);
           }
-        } catch {
+        } catch (err) {
+          setLastUploadError(err instanceof Error ? err.message : 'Gagal mengunggah');
           await incrementRetryCount(item.id);
           break;
         }
@@ -165,7 +194,7 @@ export function usePhotoUploadQueue({
       if (navigator.onLine) {
         void processQueue();
       }
-    }, 10000);
+    }, 8000);
 
     return () => {
       window.clearTimeout(initialTimer);
@@ -179,6 +208,8 @@ export function usePhotoUploadQueue({
     pendingCount,
     isSyncing,
     isOnline,
+    lastUploadError,
     triggerSync: processQueue,
+    clearStuckQueue,
   };
 }

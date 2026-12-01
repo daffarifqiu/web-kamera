@@ -112,7 +112,7 @@ export default function DisposableCamera({
     return token;
   }, [slug]);
 
-  const { pendingCount, isSyncing, isOnline } = usePhotoUploadQueue({
+  const { pendingCount, isSyncing, isOnline, lastUploadError, clearStuckQueue } = usePhotoUploadQueue({
     slug,
     onRemainingShotsSync: (serverRemaining) => {
       setRemainingShots((prev) => {
@@ -178,8 +178,12 @@ export default function DisposableCamera({
     theme: KumaFrameTheme,
     isFrontCamera: boolean
   ): HTMLCanvasElement => {
-    const srcW = video.videoWidth || 1280;
-    const srcH = video.videoHeight || 960;
+    const rawW = video.videoWidth || 1280;
+    const rawH = video.videoHeight || 960;
+    const maxDim = 1600;
+    const scaleDown = Math.max(rawW, rawH) > maxDim ? maxDim / Math.max(rawW, rawH) : 1;
+    const srcW = Math.round(rawW * scaleDown);
+    const srcH = Math.round(rawH * scaleDown);
     const outputCanvas = document.createElement('canvas');
     const ctx = outputCanvas.getContext('2d');
     if (!ctx) throw new Error('Canvas tidak tersedia');
@@ -264,7 +268,7 @@ export default function DisposableCamera({
       );
 
       const originalBlob = await new Promise<Blob | null>((resolve) =>
-        framedCanvas.toBlob(resolve, 'image/jpeg', 0.92)
+        framedCanvas.toBlob(resolve, 'image/jpeg', 0.85)
       );
       if (!originalBlob) throw new Error('Gagal memproses foto HD');
 
@@ -344,6 +348,19 @@ export default function DisposableCamera({
           {String(remainingShots).padStart(2, '0')} / {maxShots} EXP
         </span>
       </div>
+
+      {lastUploadError && (
+        <div className="bg-[#B83A2D]/20 border border-[#B83A2D] rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-[11px] text-[#F7F4EF]">
+          <span className="truncate">Info unggah: {lastUploadError}</span>
+          <button
+            type="button"
+            onClick={() => void clearStuckQueue()}
+            className="px-2.5 py-1 rounded-full bg-[#B83A2D] text-white font-semibold shrink-0"
+          >
+            Bersihkan
+          </button>
+        </div>
+      )}
 
       {/* Viewfinder 4:5 */}
       <div className="relative aspect-[4/5] w-full bg-[#2B2926] rounded-[26px] overflow-hidden shadow-2xl border border-white/10">
