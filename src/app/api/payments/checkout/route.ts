@@ -150,7 +150,7 @@ export async function POST(req: NextRequest) {
 
     if (insertPayError) {
       return NextResponse.json(
-        { error: 'Gagal menyimpan catatan transaksi.' },
+        { error: `Gagal menyimpan catatan transaksi: ${insertPayError.message}` },
         { status: 500 }
       );
     }

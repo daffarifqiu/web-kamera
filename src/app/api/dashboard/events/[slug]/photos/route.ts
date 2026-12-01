@@ -16,7 +16,7 @@ function getSupabaseAdmin() {
 
 const r2Client = new S3Client({
   region: 'auto',
-  endpoint: `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+  endpoint: `https://${(process.env.R2_ACCOUNT_ID || "").trim().replace(/^["']+|["']+$/g, "").replace(/^https?:\/\//i, "").replace(/\.r2\.cloudflarestorage\.com.*$/i, "")}.r2.cloudflarestorage.com`,
   credentials: {
     accessKeyId: process.env.R2_ACCESS_KEY_ID!,
     secretAccessKey: process.env.R2_SECRET_ACCESS_KEY!,
@@ -100,22 +100,22 @@ export async function GET(
         const fileNumber = String(photoList.length - index).padStart(3, '0');
 
         const previewCommand = new GetObjectCommand({
-          Bucket: process.env.R2_BUCKET_NAME!,
+          Bucket: (process.env.R2_BUCKET_NAME || "").trim().replace(/^["']+|["']+$/g, ""),
           Key: previewKey,
         });
 
         const originalViewCommand = new GetObjectCommand({
-          Bucket: process.env.R2_BUCKET_NAME!,
+          Bucket: (process.env.R2_BUCKET_NAME || "").trim().replace(/^["']+|["']+$/g, ""),
           Key: photo.r2_object_key,
         });
 
         const originalDownloadCommand = new GetObjectCommand({
-          Bucket: process.env.R2_BUCKET_NAME!,
+          Bucket: (process.env.R2_BUCKET_NAME || "").trim().replace(/^["']+|["']+$/g, ""),
           Key: photo.r2_object_key,
           ResponseContentDisposition: `attachment; filename="kuma-${slug}-HD-${fileNumber}.jpg"`,
         });
 
-        const [previewUrl, originalUrl, downloadUrl] = await Promise.all([
+        const [previewUrl: `/api/photos/stream?id=${photo.id}&variant=preview`, originalUrl: `/api/photos/stream?id=${photo.id}&variant=original`, downloadUrl] = await Promise.all([
           getSignedUrl(r2Client, previewCommand, { expiresIn: 3600 }),
           getSignedUrl(r2Client, originalViewCommand, { expiresIn: 3600 }),
           getSignedUrl(r2Client, originalDownloadCommand, { expiresIn: 3600 }),
@@ -125,9 +125,9 @@ export async function GET(
           ...photo,
           preset: photo.preset || photo.filter_used || 'ginger',
           guest_name: photo.guest_name || 'Tamu',
-          previewUrl,
-          originalUrl,
-          downloadUrl,
+          previewUrl: `/api/photos/stream?id=${photo.id}&variant=preview`,
+          originalUrl: `/api/photos/stream?id=${photo.id}&variant=original`,
+          downloadUrl: `/api/photos/stream?id=${photo.id}&variant=original&download=1`,
         };
       })
     );

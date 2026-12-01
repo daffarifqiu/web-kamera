@@ -1,27 +1,31 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
-import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
-function getSupabaseAdmin() {
-  const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || '')
+function cleanEnvValue(raw?: string): string {
+  return (raw || '')
     .trim()
     .replace(/^["']+|["']+$/g, '')
     .replace(/\/+$/, '');
-  const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || '')
-    .trim()
-    .replace(/^["']+|["']+$/g, '');
-  return createClient(url, key);
 }
 
-const r2Client = new S3Client({
-  region: 'auto',
-  endpoint: `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
-  credentials: {
-    accessKeyId: process.env.R2_ACCESS_KEY_ID!,
-    secretAccessKey: process.env.R2_SECRET_ACCESS_KEY!,
-  },
-});
+function getSupabaseAdmin() {
+  return createClient(
+    cleanEnvValue(process.env.NEXT_PUBLIC_SUPABASE_URL),
+    cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY)
+  );
+}
+
+function getR2Client() {
+  return new S3Client({
+    region: 'auto',
+    endpoint: `https://${(process.env.R2_ACCOUNT_ID || "").trim().replace(/^["']+|["']+$/g, "").replace(/^https?:\/\//i, "").replace(/\.r2\.cloudflarestorage\.com.*$/i, "")}.r2.cloudflarestorage.com`,
+    credentials: {
+      accessKeyId: cleanEnvValue(process.env.R2_ACCESS_KEY_ID),
+      secretAccessKey: cleanEnvValue(process.env.R2_SECRET_ACCESS_KEY),
+    },
+  });
+}
 
 export async function POST(
   req: NextRequest,
@@ -30,81 +34,119 @@ export async function POST(
   try {
     const supabaseAdmin = getSupabaseAdmin();
     const { slug } = await params;
-    const { eventId, sessionToken, photoId, filterUsed, guestName } = await req.json();
+    const contentType = req.headers.get('content-type') || '';
 
-    if (!slug || !eventId || !sessionToken || !photoId) {
-      return NextResponse.json(
-        { error: 'Data sesi foto tidak lengkap' },
-        { status: 400 }
-      );
-    }
+    // Mode Baru: Multipart FormData (Upload langsung lewat server -> R2, bebas CORS HP)
+    if (contentType.includes('multipart/form-data')) {
+      const formData = await req.formData();
+      const eventId = String(formData.get('eventId') || '').trim();
+      const sessionToken = String(formData.get('sessionToken') || '').trim();
+      const photoId = String(formData.get('photoId') || '').trim();
+      const activePreset =
+        String(formData.get('filterUsed') || 'ginger').trim() || 'ginger';
+      const rawGuestName = String(formData.get('guestName') || '').trim();
+      const cleanGuestName = rawGuestName ? rawGuestName.slice(0, 40) : null;
 
-    const activePreset =
-      typeof filterUsed === 'string' && filterUsed.trim() ? filterUsed.trim() : 'ginger';
-    const cleanGuestName =
-      typeof guestName === 'string' && guestName.trim()
-        ? guestName.trim().slice(0, 40)
-        : null;
+      const originalFile = formData.get('originalFile') as File | null;
+      const previewFile = formData.get('previewFile') as File | null;
 
-    // 1. Klaim slot jepretan secara atomik di PostgreSQL
-    const { data, error } = await supabaseAdmin.rpc('claim_shot_slot', {
-      p_event_id: eventId,
-      p_session_token: sessionToken,
-      p_photo_id: photoId,
-      p_filter_used: activePreset,
-    });
+      if (!slug || !eventId || !sessionToken || !photoId || !originalFile) {
+        return NextResponse.json(
+          { error: 'Data foto tidak lengkap.' },
+          { status: 400 }
+        );
+      }
 
-    if (error || !data?.ok) {
-      return NextResponse.json(
-        { error: data?.error || 'Kuota jepretan habis atau acara berakhir' },
-        { status: 403 }
-      );
-    }
+      const bucketName = cleanEnvValue(process.env.R2_BUCKET_NAME);
+      if (!bucketName || !cleanEnvValue(process.env.R2_ACCOUNT_ID)) {
+        return NextResponse.json(
+          { error: 'Konfigurasi penyimpanan R2 belum lengkap di server.' },
+          { status: 500 }
+        );
+      }
 
-    // 2. Simpan metadata nama tamu & preset kuma. ke baris foto
-    await supabaseAdmin
-      .from('photos')
-      .update({
-        preset: activePreset,
-        ...(cleanGuestName ? { guest_name: cleanGuestName } : {}),
-      })
-      .eq('id', photoId);
+      // 1. Klaim slot jepretan di database
+      const { data, error } = await supabaseAdmin.rpc('claim_shot_slot', {
+        p_event_id: eventId,
+        p_session_token: sessionToken,
+        p_photo_id: photoId,
+        p_filter_used: activePreset,
+      });
 
-    if (cleanGuestName) {
+      if (error || !data?.ok) {
+        return NextResponse.json(
+          { error: data?.error || 'Kuota jepretan habis atau acara berakhir.' },
+          { status: 403 }
+        );
+      }
+
+      // 2. Unggah Master & Preview langsung dari server ke Cloudflare R2
+      try {
+        const r2 = getR2Client();
+        const origBuffer = Buffer.from(await originalFile.arrayBuffer());
+        const prevBuffer = previewFile
+          ? Buffer.from(await previewFile.arrayBuffer())
+          : origBuffer;
+
+        await Promise.all([
+          r2.send(
+            new PutObjectCommand({
+              Bucket: bucketName,
+              Key: data.original_key,
+              Body: origBuffer,
+              ContentType: 'image/jpeg',
+            })
+          ),
+          r2.send(
+            new PutObjectCommand({
+              Bucket: bucketName,
+              Key: data.preview_key,
+              Body: prevBuffer,
+              ContentType: 'image/jpeg',
+            })
+          ),
+        ]);
+      } catch (r2Err) {
+        // Rollback baris foto agar tidak muncul gambar coret jika R2 gagal
+        await supabaseAdmin.from('photos').delete().eq('id', photoId);
+        console.error('Server R2 PutObject error:', r2Err);
+        return NextResponse.json(
+          { error: 'Gagal menyimpan file ke penyimpanan R2.' },
+          { status: 502 }
+        );
+      }
+
+      // 3. Simpan nama tamu & preset kuma.
       await supabaseAdmin
-        .from('guest_sessions')
-        .update({ guest_name: cleanGuestName })
-        .eq('event_id', eventId)
-        .eq('session_token', sessionToken);
+        .from('photos')
+        .update({
+          preset: activePreset,
+          ...(cleanGuestName ? { guest_name: cleanGuestName } : {}),
+        })
+        .eq('id', photoId);
+
+      if (cleanGuestName) {
+        await supabaseAdmin
+          .from('guest_sessions')
+          .update({ guest_name: cleanGuestName })
+          .eq('event_id', eventId)
+          .eq('session_token', sessionToken);
+      }
+
+      return NextResponse.json({
+        ok: true,
+        remainingShots: data.remaining_shots,
+      });
     }
 
-    // 3. Buat 2 Pre-signed PUT URL (Original HD & Preview Thumbnail)
-    const originalCmd = new PutObjectCommand({
-      Bucket: process.env.R2_BUCKET_NAME!,
-      Key: data.original_key,
-      ContentType: 'image/jpeg',
-    });
-
-    const previewCmd = new PutObjectCommand({
-      Bucket: process.env.R2_BUCKET_NAME!,
-      Key: data.preview_key,
-      ContentType: 'image/jpeg',
-    });
-
-    const [originalUploadUrl, previewUploadUrl] = await Promise.all([
-      getSignedUrl(r2Client, originalCmd, { expiresIn: 60 }),
-      getSignedUrl(r2Client, previewCmd, { expiresIn: 60 }),
-    ]);
-
-    return NextResponse.json({
-      originalUploadUrl,
-      previewUploadUrl,
-      remainingShots: data.remaining_shots,
-    });
-  } catch (err) {
-    console.error('Upload URL API error:', err);
     return NextResponse.json(
-      { error: 'Gagal memproses izin unggah foto' },
+      { error: 'Format permintaan tidak didukung.' },
+      { status: 400 }
+    );
+  } catch (err) {
+    console.error('Upload API error:', err);
+    return NextResponse.json(
+      { error: 'Gagal memproses unggah foto.' },
       { status: 500 }
     );
   }

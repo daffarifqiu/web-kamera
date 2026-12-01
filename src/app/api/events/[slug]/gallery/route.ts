@@ -1,27 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
-import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
-function getSupabaseAdmin() {
-  const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || '')
+function cleanEnvValue(raw?: string): string {
+  return (raw || '')
     .trim()
     .replace(/^["']+|["']+$/g, '')
     .replace(/\/+$/, '');
-  const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || '')
-    .trim()
-    .replace(/^["']+|["']+$/g, '');
-  return createClient(url, key);
 }
 
-const r2Client = new S3Client({
-  region: 'auto',
-  endpoint: `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
-  credentials: {
-    accessKeyId: process.env.R2_ACCESS_KEY_ID!,
-    secretAccessKey: process.env.R2_SECRET_ACCESS_KEY!,
-  },
-});
+function getSupabaseAdmin() {
+  return createClient(
+    cleanEnvValue(process.env.NEXT_PUBLIC_SUPABASE_URL),
+    cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY)
+  );
+}
 
 export async function POST(
   req: NextRequest,
@@ -69,7 +61,6 @@ export async function POST(
         Boolean(event.reveal_at) &&
         new Date() < new Date(event.reveal_at));
 
-    // Jika Kuma Vault masih terkunci, jangan kirim URL foto dulu
     if (isVaultLocked) {
       const { count: myShotCount } = await supabaseAdmin
         .from('photos')
@@ -109,45 +100,16 @@ export async function POST(
       return NextResponse.json({ error: 'FAILED_FETCH_PHOTOS' }, { status: 500 });
     }
 
-    const items = await Promise.all(
-      (photos || []).map(async (photo, idx) => {
-        const previewKey = photo.r2_preview_key || photo.r2_object_key;
-        const fileNum = String((photos?.length || 0) - idx).padStart(3, '0');
-
-        const previewCmd = new GetObjectCommand({
-          Bucket: process.env.R2_BUCKET_NAME!,
-          Key: previewKey,
-        });
-
-        const originalViewCmd = new GetObjectCommand({
-          Bucket: process.env.R2_BUCKET_NAME!,
-          Key: photo.r2_object_key,
-        });
-
-        const downloadCmd = new GetObjectCommand({
-          Bucket: process.env.R2_BUCKET_NAME!,
-          Key: photo.r2_object_key,
-          ResponseContentDisposition: `attachment; filename="kuma-${slug}-HD-${fileNum}.jpg"`,
-        });
-
-        const [previewUrl, originalUrl, downloadUrl] = await Promise.all([
-          getSignedUrl(r2Client, previewCmd, { expiresIn: 3600 }),
-          getSignedUrl(r2Client, originalViewCmd, { expiresIn: 3600 }),
-          getSignedUrl(r2Client, downloadCmd, { expiresIn: 3600 }),
-        ]);
-
-        return {
-          id: photo.id,
-          isMine: photo.guest_session_id === guestSession.id,
-          guestName: photo.guest_name || 'Tamu',
-          preset: photo.preset || photo.filter_used || 'ginger',
-          createdAt: photo.created_at,
-          previewUrl,
-          originalUrl,
-          downloadUrl,
-        };
-      })
-    );
+    const items = (photos || []).map((photo) => ({
+      id: photo.id,
+      isMine: photo.guest_session_id === guestSession.id,
+      guestName: photo.guest_name || 'Tamu',
+      preset: photo.preset || photo.filter_used || 'ginger',
+      createdAt: photo.created_at,
+      previewUrl: `/api/photos/stream?id=${photo.id}&variant=preview`,
+      originalUrl: `/api/photos/stream?id=${photo.id}&variant=original`,
+      downloadUrl: `/api/photos/stream?id=${photo.id}&variant=original&download=1`,
+    }));
 
     return NextResponse.json({
       ok: true,

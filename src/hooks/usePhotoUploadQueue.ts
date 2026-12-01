@@ -1,4 +1,3 @@
-// Lokasi: src/hooks/usePhotoUploadQueue.ts
 'use client';
 
 import {
@@ -86,51 +85,43 @@ export function usePhotoUploadQueue({
         }
 
         try {
-          // 1. Klaim slot jepretan & minta 2 Pre-signed URL dari server
-          const ticketRes = await fetch(`/api/events/${item.slug}/upload-url`, {
+          const savedName =
+            typeof window !== 'undefined'
+              ? localStorage.getItem(`kuma_guest_name_${item.slug}`) || ''
+              : '';
+
+          const formData = new FormData();
+          formData.append('eventId', item.eventId);
+          formData.append('sessionToken', item.sessionToken);
+          formData.append('photoId', item.id);
+          formData.append('filterUsed', item.filterUsed || 'ginger');
+          if (savedName) {
+            formData.append('guestName', savedName);
+          }
+          formData.append('originalFile', item.originalBlob, `${item.id}.jpg`);
+          formData.append(
+            'previewFile',
+            item.previewBlob || item.originalBlob,
+            `${item.id}-prev.jpg`
+          );
+
+          const uploadRes = await fetch(`/api/events/${item.slug}/upload-url`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              eventId: item.eventId,
-              sessionToken: item.sessionToken,
-              photoId: item.id,
-              filterUsed: item.filterUsed,
-            }),
+            body: formData,
           });
 
-          // Jika kuota jepretan habis atau acara sudah kedaluwarsa, keluarkan dari antrean
-          if (ticketRes.status === 403 || ticketRes.status === 404) {
+          if (uploadRes.status === 403 || uploadRes.status === 404) {
             await removeQueuedPhoto(item.id);
             await refreshPendingCount();
             continue;
           }
 
-          if (!ticketRes.ok) {
-            throw new Error(`Server error: ${ticketRes.status}`);
+          if (!uploadRes.ok) {
+            throw new Error(`Upload error: ${uploadRes.status}`);
           }
 
-          const { originalUploadUrl, previewUploadUrl, remainingShots } =
-            await ticketRes.json();
+          const { remainingShots } = await uploadRes.json();
 
-          // 2. Unggah file Master Original & file Preview secara paralel ke Cloudflare R2
-          const [origRes, prevRes] = await Promise.all([
-            fetch(originalUploadUrl, {
-              method: 'PUT',
-              headers: { 'Content-Type': 'image/jpeg' },
-              body: item.originalBlob,
-            }),
-            fetch(previewUploadUrl, {
-              method: 'PUT',
-              headers: { 'Content-Type': 'image/jpeg' },
-              body: item.previewBlob,
-            }),
-          ]);
-
-          if (!origRes.ok || !prevRes.ok) {
-            throw new Error('Gagal mengunggah file ke Cloudflare R2');
-          }
-
-          // 3. Hapus dari IndexedDB setelah kedua file sukses tersimpan di R2
           await removeQueuedPhoto(item.id);
           await refreshPendingCount();
 
@@ -139,7 +130,6 @@ export function usePhotoUploadQueue({
           }
         } catch {
           await incrementRetryCount(item.id);
-          // Hentikan loop sementara jika jaringan sedang bermasalah; akan dicoba ulang otomatis
           break;
         }
       }
@@ -171,12 +161,11 @@ export function usePhotoUploadQueue({
     window.addEventListener('online', handleOnline);
     window.addEventListener('dispo-queue-updated', handleQueueUpdated);
 
-    // Pengecekan berkala setiap 12 detik untuk mencoba ulang antrean yang tertunda
     const intervalId = window.setInterval(() => {
       if (navigator.onLine) {
         void processQueue();
       }
-    }, 12000);
+    }, 10000);
 
     return () => {
       window.clearTimeout(initialTimer);
