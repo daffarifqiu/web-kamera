@@ -29,6 +29,7 @@ interface WizardState {
   revealAt: string;
   tableCardLabel: string;
   tableCardMessage: string;
+  tableCardTheme: 'cream' | 'terracotta';
   frameTheme: 'paper' | 'terracotta' | 'strip35';
   guestGalleryMode: 'own_only' | 'all_photos';
   allowLikes: boolean;
@@ -45,8 +46,9 @@ const DEFAULT_WIZARD_STATE: WizardState = {
   lockedPreset: '',
   revealMode: 'live',
   revealAt: '',
-  tableCardLabel: 'MEJA TAMU',
+  tableCardLabel: 'THE WEDDING OF',
   tableCardMessage: 'Scan QR untuk memotret 24 ekspose analog. Foto terkumpul di Kuma Vault.',
+  tableCardTheme: 'cream',
   frameTheme: 'paper',
   guestGalleryMode: 'own_only',
   allowLikes: true,
@@ -55,6 +57,97 @@ const DEFAULT_WIZARD_STATE: WizardState = {
 };
 
 const STORAGE_KEY = 'kuma_create_wizard_v1';
+
+const CATEGORY_CARDS = [
+  {
+    id: 'wedding',
+    title: 'Pernikahan & Resepsi',
+    sub: 'Akad, Resepsi & Intimate Dinner',
+    tag: 'THE WEDDING OF',
+    sampleCouple: 'Raka & Nadya',
+    accentBg: 'from-[#E8DDD0] via-[#F7F4EF] to-[#DFD3C3]',
+    badgeColor: 'bg-[#B83A2D] text-[#F7F4EF]',
+    iconType: 'rings',
+  },
+  {
+    id: 'engagement',
+    title: 'Lamaran & Sangjit',
+    sub: 'Pertunangan & Keluarga Inti',
+    tag: 'ENGAGEMENT DAY',
+    sampleCouple: 'Dimas & Alya',
+    accentBg: 'from-[#EFE3D8] via-[#F7F4EF] to-[#E2CFC0]',
+    badgeColor: 'bg-[#1C1B19] text-[#F7F4EF]',
+    iconType: 'spark',
+  },
+  {
+    id: 'birthday',
+    title: 'Ulang Tahun & Sweet 17',
+    sub: 'Birthday Bash, Dinner & Sahabat',
+    tag: 'BIRTHDAY BASH',
+    sampleCouple: '24th Chapter · Clara',
+    accentBg: 'from-[#F3DEC9] via-[#F7F4EF] to-[#E8C8B0]',
+    badgeColor: 'bg-[#B83A2D] text-[#F7F4EF]',
+    iconType: 'cake',
+  },
+  {
+    id: 'graduation',
+    title: 'Wisuda & Komunitas',
+    sub: 'Graduation, Reuni & Perayaan',
+    tag: 'CELEBRATION',
+    sampleCouple: 'Class of 2026',
+    accentBg: 'from-[#E2E4DC] via-[#F7F4EF] to-[#D1D5C8]',
+    badgeColor: 'bg-[#1C1B19] text-[#F7F4EF]',
+    iconType: 'cap',
+  },
+  {
+    id: 'corporate',
+    title: 'Acara Perusahaan',
+    sub: 'Brand Launch, Gathering & Outing',
+    tag: 'OFFICIAL EVENT',
+    sampleCouple: 'Annual Gathering',
+    accentBg: 'from-[#DFDBD4] via-[#F7F4EF] to-[#CFC9BE]',
+    badgeColor: 'bg-[#1C1B19] text-[#F7F4EF]',
+    iconType: 'camera',
+  },
+];
+
+const PRESET_OPTIONS = [
+  {
+    id: '',
+    name: 'Bebas Pilih Tamu (4 Preset)',
+    desc: 'Tamu bisa berganti antara Ginger, Salatiga, Mono, & Digicam.',
+    filterCss: 'sepia(0.14) saturate(1.18) contrast(1.05)',
+    filmCode: 'MULTI-ROLL',
+  },
+  {
+    id: 'ginger',
+    name: 'Kuma Ginger 400',
+    desc: 'Tone hangat keemasan khas roll film 35mm.',
+    filterCss: 'sepia(0.24) saturate(1.28) contrast(1.08) brightness(1.02)',
+    filmCode: 'GNG-400',
+  },
+  {
+    id: 'salatiga',
+    name: 'Salatiga 200',
+    desc: 'Warna natural sejuk dengan kontras lembut.',
+    filterCss: 'saturate(0.92) contrast(1.08) hue-rotate(-8deg) brightness(1.03)',
+    filmCode: 'SLG-200',
+  },
+  {
+    id: 'kopeng',
+    name: 'Kopeng Mono',
+    desc: 'Hitam putih klasik penuh emosi dan grain.',
+    filterCss: 'grayscale(1) contrast(1.28) brightness(0.98)',
+    filmCode: 'KPG-BW',
+  },
+  {
+    id: 'digicam',
+    name: 'Digicam 04',
+    desc: 'Nostalgia kamera saku awal 2000-an.',
+    filterCss: 'saturate(1.36) contrast(1.14) brightness(1.05)',
+    filmCode: 'DGC-04',
+  },
+];
 
 function slugify(val: string): string {
   return val
@@ -65,6 +158,115 @@ function slugify(val: string): string {
     .replace(/-+/g, '-')
     .replace(/^-|-$/g, '')
     .slice(0, 48);
+}
+
+function CategoryIllustration({ type }: { type: string }) {
+  if (type === 'rings') {
+    return (
+      <svg viewBox="0 0 64 40" className="w-14 h-9 text-[#B83A2D]" fill="none" stroke="currentColor" strokeWidth="1.8">
+        <circle cx="25" cy="22" r="10" />
+        <circle cx="39" cy="22" r="10" />
+        <path d="M32 9l2.5 3.5L32 16l-2.5-3.5L32 9z" fill="currentColor" stroke="none" />
+      </svg>
+    );
+  }
+  if (type === 'spark') {
+    return (
+      <svg viewBox="0 0 64 40" className="w-14 h-9 text-[#B83A2D]" fill="none" stroke="currentColor" strokeWidth="1.8">
+        <path d="M32 6v28M18 20h28M22 10l20 20M42 10L22 30" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (type === 'cake') {
+    return (
+      <svg viewBox="0 0 64 40" className="w-14 h-9 text-[#B83A2D]" fill="none" stroke="currentColor" strokeWidth="1.8">
+        <rect x="16" y="18" width="32" height="14" rx="3" />
+        <path d="M16 24c4 2 8-2 12 0s8-2 12 0 6-1 8 0" />
+        <path d="M32 10v8" strokeLinecap="round" />
+        <circle cx="32" cy="7" r="2" fill="currentColor" stroke="none" />
+      </svg>
+    );
+  }
+  if (type === 'cap') {
+    return (
+      <svg viewBox="0 0 64 40" className="w-14 h-9 text-[#B83A2D]" fill="none" stroke="currentColor" strokeWidth="1.8">
+        <path d="M12 17l20-8 20 8-20 8-20-8z" />
+        <path d="M20 21v8c0 3 24 3 24 0v-8" />
+        <path d="M50 18v10" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 64 40" className="w-14 h-9 text-[#B83A2D]" fill="none" stroke="currentColor" strokeWidth="1.8">
+      <rect x="14" y="11" width="36" height="22" rx="4" />
+      <circle cx="32" cy="22" r="6" />
+      <path d="M23 11l2-4h14l2 4" />
+    </svg>
+  );
+}
+
+function DecorativeQrMatrix({ dark = true }: { dark?: boolean }) {
+  const fill = dark ? '#1C1B19' : '#F7F4EF';
+  return (
+    <svg viewBox="0 0 100 100" className="w-24 h-24 mx-auto">
+      {/* Finder top-left */}
+      <rect x="6" y="6" width="26" height="26" rx="4" fill="none" stroke={fill} strokeWidth="5" />
+      <rect x="14" y="14" width="10" height="10" rx="1.5" fill={fill} />
+      {/* Finder top-right */}
+      <rect x="68" y="6" width="26" height="26" rx="4" fill="none" stroke={fill} strokeWidth="5" />
+      <rect x="76" y="14" width="10" height="10" rx="1.5" fill={fill} />
+      {/* Finder bottom-left */}
+      <rect x="6" y="68" width="26" height="26" rx="4" fill="none" stroke={fill} strokeWidth="5" />
+      <rect x="14" y="76" width="10" height="10" rx="1.5" fill={fill} />
+      {/* Data modules */}
+      <rect x="42" y="8" width="6" height="6" fill={fill} />
+      <rect x="54" y="14" width="6" height="12" fill={fill} />
+      <rect x="40" y="26" width="8" height="6" fill={fill} />
+      <rect x="8" y="42" width="12" height="6" fill={fill} />
+      <rect x="26" y="46" width="6" height="12" fill={fill} />
+      <rect x="42" y="42" width="16" height="16" rx="3" fill="#B83A2D" />
+      <rect x="66" y="42" width="8" height="6" fill={fill} />
+      <rect x="82" y="44" width="10" height="10" fill={fill} />
+      <rect x="42" y="66" width="6" height="14" fill={fill} />
+      <rect x="54" y="70" width="12" height="6" fill={fill} />
+      <rect x="72" y="68" width="8" height="8" fill={fill} />
+      <rect x="84" y="80" width="10" height="12" fill={fill} />
+      <rect x="56" y="84" width="18" height="8" fill={fill} />
+    </svg>
+  );
+}
+
+function SampleAnalogScene({
+  filterCss = 'none',
+  caption = 'Momen Hangat · Meja 04',
+}: {
+  filterCss?: string;
+  caption?: string;
+}) {
+  return (
+    <div
+      style={{ filter: filterCss }}
+      className="relative w-full h-full bg-gradient-to-br from-[#D98A4E] via-[#B85A3A] to-[#2B221E] flex flex-col justify-between p-3.5 text-[#F7F4EF] overflow-hidden transition-all duration-300"
+    >
+      {/* Cahaya bokeh & siluet artistik */}
+      <div className="absolute -top-6 -right-6 w-28 h-28 rounded-full bg-amber-200/25 blur-xl" />
+      <div className="absolute bottom-6 left-4 w-24 h-24 rounded-full bg-[#F7F4EF]/15 blur-lg" />
+      <div className="relative z-10 flex items-center justify-between text-[9px] font-mono opacity-85">
+        <span>35MM · ISO 400</span>
+        <span>EXP 12/24</span>
+      </div>
+      <div className="relative z-10 my-auto text-center space-y-1">
+        <div className="w-11 h-11 rounded-full border border-white/40 mx-auto flex items-center justify-center backdrop-blur-[1px]">
+          <span className="w-2 h-2 rounded-full bg-amber-300" />
+        </div>
+        <p className="font-serif italic text-base drop-shadow">{caption}</p>
+      </div>
+      <div className="relative z-10 flex items-center justify-between text-[9px] font-mono text-amber-200/90">
+        <span>KUMA OPTICS</span>
+        <span>01 · 12 · 26</span>
+      </div>
+    </div>
+  );
 }
 
 function KumaCreateWizardContent() {
@@ -84,6 +286,7 @@ function KumaCreateWizardContent() {
   const [slugTouched, setSlugTouched] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submittingMode, setSubmittingMode] = useState<'trial' | 'paid' | null>(null);
+  const [sampleLiked, setSampleLiked] = useState<boolean>(true);
 
   const [qrisModal, setQrisModal] = useState<{
     slug: string;
@@ -125,6 +328,9 @@ function KumaCreateWizardContent() {
     paidPackages.findIndex((p) => p.id === form.selectedTier)
   );
   const activePaidPkg = paidPackages[selectedPaidIndex] || paidPackages[1];
+
+  const activePresetObj =
+    PRESET_OPTIONS.find((p) => p.id === form.lockedPreset) || PRESET_OPTIONS[0];
 
   const goToStep = (idx: number) => {
     setErrorMsg(null);
@@ -248,15 +454,53 @@ function KumaCreateWizardContent() {
 
   return (
     <main className="min-h-screen bg-[#F7F4EF] text-[#1C1B19] flex flex-col">
+      <style>{`
+        @keyframes kumaStepEnter {
+          0% {
+            opacity: 0;
+            transform: translateY(14px) scale(0.99);
+          }
+          100% {
+            opacity: 1;
+            transform: translateY(0) scale(1);
+          }
+        }
+        .animate-kuma-step {
+          animation: kumaStepEnter 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+      `}</style>
+
+      {/* Header Wizard */}
       <header className="sticky top-0 z-30 bg-[#F7F4EF]/95 backdrop-blur border-b border-[#DFD9CE]">
-        <div className="max-w-2xl mx-auto px-4 h-16 flex items-center justify-between">
-          <Link href="/" className="font-bold text-xl tracking-tight">
-            kuma<span className="text-[#B83A2D]">.</span>
+        <div className="max-w-3xl mx-auto px-4 h-16 flex items-center justify-between">
+          <Link href="/" className="flex items-center gap-2 font-bold text-xl tracking-tight">
+            <span className="w-7 h-7 rounded-full bg-[#1C1B19] text-[#F7F4EF] flex items-center justify-center font-mono text-xs">
+              k.
+            </span>
+            <span>
+              kuma<span className="text-[#B83A2D]">.</span>
+            </span>
           </Link>
+
+          {/* Indikator Step Pills */}
+          <div className="hidden sm:flex items-center gap-1.5">
+            {STEP_ORDER.map((st, idx) => (
+              <span
+                key={st.key}
+                className={`h-1.5 rounded-full transition-all duration-300 ${
+                  idx === currentStepIndex
+                    ? 'w-6 bg-[#B83A2D]'
+                    : idx < currentStepIndex
+                    ? 'w-2.5 bg-[#1C1B19]'
+                    : 'w-2 bg-[#DFD9CE]'
+                }`}
+              />
+            ))}
+          </div>
 
           <div className="flex items-center gap-3">
             <span className="font-mono text-[11px] text-[#57534E]">
-              LANGKAH {currentStepIndex + 1} / {STEP_ORDER.length}
+              {currentStepIndex + 1} / {STEP_ORDER.length}
             </span>
             <Link
               href="/"
@@ -268,20 +512,24 @@ function KumaCreateWizardContent() {
         </div>
         <div className="w-full h-1 bg-[#EFECE6]">
           <div
-            className="h-full bg-[#B83A2D] transition-all duration-300"
+            className="h-full bg-[#B83A2D] transition-all duration-500 ease-out"
             style={{ width: `${progressPct}%` }}
           />
         </div>
       </header>
 
-      <div className="flex-1 max-w-2xl w-full mx-auto px-4 py-8 sm:py-12">
+      {/* Konten Langkah dengan Animasi Transisi */}
+      <div
+        key={currentStep.key}
+        className="animate-kuma-step flex-1 max-w-3xl w-full mx-auto px-4 py-8 sm:py-12"
+      >
         {errorMsg && (
           <div className="mb-6 bg-[#B83A2D]/10 border border-[#B83A2D] text-[#B83A2D] text-xs font-medium px-4 py-3 rounded-2xl">
             {errorMsg}
           </div>
         )}
 
-        {/* LANGKAH 1: KATEGORI (/create) */}
+        {/* LANGKAH 1: KATEGORI DENGAN VISUAL PRATINJAU (/create) */}
         {currentStep.key === 'category' && (
           <div className="space-y-6">
             <div>
@@ -292,18 +540,12 @@ function KumaCreateWizardContent() {
                 Acara apa yang sedang dirayakan?
               </h1>
               <p className="text-xs sm:text-sm text-[#57534E] mt-1.5">
-                Pilihan kategori menyesuaikan tata letak kartu meja QR dan label Kuma Vault.
+                Setiap kategori hadir dengan pratinjau tata letak kartu meja QR dan suasana Kuma Vault.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {[
-                { id: 'wedding', title: 'Pernikahan & Resepsi', sub: 'The Wedding Of · Akad & Resepsi', tag: 'THE WEDDING OF' },
-                { id: 'engagement', title: 'Lamaran & Sangjit', sub: 'Intimate Engagement Celebration', tag: 'ENGAGEMENT' },
-                { id: 'birthday', title: 'Ulang Tahun & Sweet 17', sub: 'Birthday Party & Dinner', tag: 'BIRTHDAY BASH' },
-                { id: 'graduation', title: 'Wisuda & Komunitas', sub: 'Graduation & Gathering', tag: 'CELEBRATION' },
-                { id: 'corporate', title: 'Acara Perusahaan', sub: 'Brand Launch & Outing', tag: 'OFFICIAL EVENT' },
-              ].map((cat) => {
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {CATEGORY_CARDS.map((cat) => {
                 const active = form.eventCategory === cat.id;
                 return (
                   <button
@@ -316,20 +558,55 @@ function KumaCreateWizardContent() {
                         tableCardLabel: cat.tag,
                       }))
                     }
-                    className={`text-left p-5 rounded-2xl border transition ${
+                    className={`group text-left rounded-3xl border overflow-hidden transition-all duration-300 ${
                       active
-                        ? 'bg-[#1C1B19] text-[#F7F4EF] border-[#1C1B19] shadow-lg'
-                        : 'bg-[#EFECE6] text-[#1C1B19] border-[#DFD9CE] hover:border-[#1C1B19]'
+                        ? 'bg-[#1C1B19] text-[#F7F4EF] border-[#1C1B19] shadow-xl -translate-y-0.5'
+                        : 'bg-[#EFECE6] text-[#1C1B19] border-[#DFD9CE] hover:border-[#1C1B19] hover:-translate-y-0.5'
                     }`}
                   >
-                    <p className="font-semibold text-sm">{cat.title}</p>
-                    <p
-                      className={`text-xs mt-1 ${
-                        active ? 'text-[#DFD9CE]' : 'text-[#57534E]'
-                      }`}
+                    {/* Visual Pratinjau Mini Kartu Acara */}
+                    <div
+                      className={`h-32 bg-gradient-to-br ${cat.accentBg} p-3.5 flex flex-col justify-between relative overflow-hidden border-b border-[#DFD9CE]/60`}
                     >
-                      {cat.sub}
-                    </p>
+                      <div className="flex items-center justify-between">
+                        <span
+                          className={`font-mono text-[9px] font-bold tracking-wider px-2 py-0.5 rounded-full ${cat.badgeColor}`}
+                        >
+                          {cat.tag}
+                        </span>
+                        {active && (
+                          <span className="w-5 h-5 rounded-full bg-[#B83A2D] text-white text-[10px] flex items-center justify-center font-bold">
+                            ✓
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-end justify-between gap-2">
+                        <div>
+                          <p className="font-serif italic text-lg text-[#1C1B19] leading-tight">
+                            {cat.sampleCouple}
+                          </p>
+                          <p className="font-mono text-[9px] text-[#57534E]">
+                            24 EXP · KUMA VAULT
+                          </p>
+                        </div>
+                        <div className="transform group-hover:scale-105 transition-transform">
+                          <CategoryIllustration type={cat.iconType} />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Label Kategori */}
+                    <div className="p-4">
+                      <p className="font-semibold text-sm">{cat.title}</p>
+                      <p
+                        className={`text-xs mt-0.5 ${
+                          active ? 'text-[#DFD9CE]' : 'text-[#57534E]'
+                        }`}
+                      >
+                        {cat.sub}
+                      </p>
+                    </div>
                   </button>
                 );
               })}
@@ -348,87 +625,108 @@ function KumaCreateWizardContent() {
                 Beri nama acara & buat akses Host
               </h1>
               <p className="text-xs sm:text-sm text-[#57534E] mt-1.5">
-                Link kamera dibagikan ke tamu lewat QR Code, sedangkan email & password digunakan untuk mengelola Kuma Vault.
+                Link kamera dibagikan ke tamu lewat QR Code, sedangkan email & password digunakan untuk membuka Kuma Vault.
               </p>
             </div>
 
-            <div className="bg-[#EFECE6] border border-[#DFD9CE] rounded-3xl p-5 sm:p-6 space-y-4">
-              <div>
-                <label className="text-xs font-semibold block mb-1.5">
-                  Nama Acara / Pasangan
-                </label>
-                <input
-                  type="text"
-                  placeholder="Contoh: Pernikahan Daffa & Intan"
-                  value={form.title}
-                  onChange={(e) => {
-                    const nextTitle = e.target.value;
-                    setForm((prev) => ({
-                      ...prev,
-                      title: nextTitle,
-                      slug: slugTouched ? prev.slug : slugify(nextTitle),
-                    }));
-                  }}
-                  className="w-full px-4 py-3 rounded-xl bg-[#F7F4EF] border border-[#DFD9CE] focus:border-[#B83A2D] text-sm outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold block mb-1.5">
-                  Link Kamera Tamu
-                </label>
-                <div className="flex items-center bg-[#F7F4EF] border border-[#DFD9CE] rounded-xl px-3.5 py-2.5">
-                  <span className="font-mono text-xs text-[#57534E] shrink-0">
-                    kuma.id/e/
-                  </span>
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              <div className="lg:col-span-7 bg-[#EFECE6] border border-[#DFD9CE] rounded-3xl p-5 sm:p-6 space-y-4">
+                <div>
+                  <label className="text-xs font-semibold block mb-1.5">
+                    Nama Acara / Pasangan
+                  </label>
                   <input
                     type="text"
-                    placeholder="daffa-intan"
-                    value={form.slug}
+                    placeholder="Contoh: Pernikahan Daffa & Intan"
+                    value={form.title}
                     onChange={(e) => {
-                      setSlugTouched(true);
-                      setForm((prev) => ({ ...prev, slug: slugify(e.target.value) }));
+                      const nextTitle = e.target.value;
+                      setForm((prev) => ({
+                        ...prev,
+                        title: nextTitle,
+                        slug: slugTouched ? prev.slug : slugify(nextTitle),
+                      }));
                     }}
-                    className="w-full bg-transparent font-mono text-xs font-semibold text-[#1C1B19] outline-none ml-1"
+                    className="w-full px-4 py-3 rounded-xl bg-[#F7F4EF] border border-[#DFD9CE] focus:border-[#B83A2D] text-sm outline-none"
                   />
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold block mb-1.5">
+                    Link Kamera Tamu
+                  </label>
+                  <div className="flex items-center bg-[#F7F4EF] border border-[#DFD9CE] rounded-xl px-3.5 py-2.5">
+                    <span className="font-mono text-xs text-[#57534E] shrink-0">
+                      kuma.id/e/
+                    </span>
+                    <input
+                      type="text"
+                      placeholder="daffa-intan"
+                      value={form.slug}
+                      onChange={(e) => {
+                        setSlugTouched(true);
+                        setForm((prev) => ({ ...prev, slug: slugify(e.target.value) }));
+                      }}
+                      className="w-full bg-transparent font-mono text-xs font-semibold text-[#1C1B19] outline-none ml-1"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[#DFD9CE]">
+                  <div>
+                    <label className="text-xs font-semibold block mb-1.5">
+                      Email Host
+                    </label>
+                    <input
+                      type="email"
+                      placeholder="nama@email.com"
+                      value={form.email}
+                      onChange={(e) =>
+                        setForm((prev) => ({ ...prev, email: e.target.value }))
+                      }
+                      className="w-full px-4 py-3 rounded-xl bg-[#F7F4EF] border border-[#DFD9CE] focus:border-[#B83A2D] text-xs outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold block mb-1.5">
+                      Password Dashboard (min. 6)
+                    </label>
+                    <input
+                      type="password"
+                      placeholder="••••••••"
+                      value={form.password}
+                      onChange={(e) =>
+                        setForm((prev) => ({ ...prev, password: e.target.value }))
+                      }
+                      className="w-full px-4 py-3 rounded-xl bg-[#F7F4EF] border border-[#DFD9CE] focus:border-[#B83A2D] text-xs outline-none"
+                    />
+                  </div>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[#DFD9CE]">
-                <div>
-                  <label className="text-xs font-semibold block mb-1.5">
-                    Email Host
-                  </label>
-                  <input
-                    type="email"
-                    placeholder="nama@email.com"
-                    value={form.email}
-                    onChange={(e) =>
-                      setForm((prev) => ({ ...prev, email: e.target.value }))
-                    }
-                    className="w-full px-4 py-3 rounded-xl bg-[#F7F4EF] border border-[#DFD9CE] focus:border-[#B83A2D] text-xs outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-semibold block mb-1.5">
-                    Password Dashboard (min. 6 karakter)
-                  </label>
-                  <input
-                    type="password"
-                    placeholder="••••••••"
-                    value={form.password}
-                    onChange={(e) =>
-                      setForm((prev) => ({ ...prev, password: e.target.value }))
-                    }
-                    className="w-full px-4 py-3 rounded-xl bg-[#F7F4EF] border border-[#DFD9CE] focus:border-[#B83A2D] text-xs outline-none"
-                  />
+              {/* Live Preview Header Kamera Tamu */}
+              <div className="lg:col-span-5 bg-[#1C1B19] text-[#F7F4EF] rounded-3xl p-5 space-y-3 shadow-lg">
+                <span className="font-mono text-[10px] text-[#B83A2D] uppercase tracking-widest">
+                  PRATINJAU LAYAR TAMU
+                </span>
+                <div className="bg-[#2B2926] rounded-2xl p-4 space-y-2 border border-white/10">
+                  <div className="flex items-center justify-between text-[10px] font-mono text-[#A8A29E]">
+                    <span>kuma.</span>
+                    <span>24 / 24 EXP</span>
+                  </div>
+                  <p className="font-serif text-xl text-[#F7F4EF]">
+                    {form.title.trim() || 'Nama Acara Kamu'}
+                  </p>
+                  <p className="font-mono text-[11px] text-amber-300/90">
+                    /e/{slugify(form.slug || form.title) || 'nama-acara'}
+                  </p>
                 </div>
               </div>
             </div>
           </div>
         )}
 
-        {/* LANGKAH 3: PRESET FILM (/create/preset) */}
+        {/* LANGKAH 3: PRESET FILM DENGAN PRATINJAU WARNA (/create/preset) */}
         {currentStep.key === 'preset' && (
           <div className="space-y-6">
             <div>
@@ -439,41 +737,55 @@ function KumaCreateWizardContent() {
                 Pilih preset tone analog acara
               </h1>
               <p className="text-xs sm:text-sm text-[#57534E] mt-1.5">
-                Bebaskan tamu mengganti preset atau kunci satu nuansa film agar seluruh album seragam.
+                Lihat langsung perbedaan nuansa warna film pada pratinjau di samping.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {[
-                { id: '', name: 'Bebas Pilih Tamu (4 Preset)', desc: 'Tamu bisa berganti antara Ginger, Salatiga, Mono, & Digicam.' },
-                { id: 'ginger', name: 'Kuma Ginger 400', desc: 'Tone hangat keemasan khas roll film 35mm.' },
-                { id: 'salatiga', name: 'Salatiga 200', desc: 'Warna natural sejuk dengan kontras lembut.' },
-                { id: 'kopeng', name: 'Kopeng Mono', desc: 'Hitam putih klasik penuh emosi dan grain.' },
-                { id: 'digicam', name: 'Digicam 04', desc: 'Nostalgia kamera saku awal 2000-an.' },
-              ].map((p) => {
-                const active = form.lockedPreset === p.id;
-                return (
-                  <button
-                    key={p.id || 'free'}
-                    type="button"
-                    onClick={() => setForm((prev) => ({ ...prev, lockedPreset: p.id }))}
-                    className={`text-left p-5 rounded-2xl border transition ${
-                      active
-                        ? 'bg-[#1C1B19] text-[#F7F4EF] border-[#1C1B19]'
-                        : 'bg-[#EFECE6] text-[#1C1B19] border-[#DFD9CE] hover:border-[#1C1B19]'
-                    }`}
-                  >
-                    <p className="font-semibold text-sm">{p.name}</p>
-                    <p
-                      className={`text-xs mt-1 ${
-                        active ? 'text-[#DFD9CE]' : 'text-[#57534E]'
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              <div className="lg:col-span-7 space-y-2.5">
+                {PRESET_OPTIONS.map((p) => {
+                  const active = form.lockedPreset === p.id;
+                  return (
+                    <button
+                      key={p.id || 'free'}
+                      type="button"
+                      onClick={() => setForm((prev) => ({ ...prev, lockedPreset: p.id }))}
+                      className={`w-full text-left p-4 rounded-2xl border transition-all ${
+                        active
+                          ? 'bg-[#1C1B19] text-[#F7F4EF] border-[#1C1B19] shadow-md'
+                          : 'bg-[#EFECE6] text-[#1C1B19] border-[#DFD9CE] hover:border-[#1C1B19]'
                       }`}
                     >
-                      {p.desc}
-                    </p>
-                  </button>
-                );
-              })}
+                      <div className="flex items-center justify-between">
+                        <p className="font-semibold text-sm">{p.name}</p>
+                        <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-[#B83A2D]/20 text-[#B83A2D]">
+                          {p.filmCode}
+                        </span>
+                      </div>
+                      <p
+                        className={`text-xs mt-1 ${
+                          active ? 'text-[#DFD9CE]' : 'text-[#57534E]'
+                        }`}
+                      >
+                        {p.desc}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Pratinjau Tone Preset Real-Time */}
+              <div className="lg:col-span-5 bg-[#EFECE6] border border-[#DFD9CE] rounded-3xl p-4 space-y-3">
+                <div className="aspect-[4/5] rounded-2xl overflow-hidden border border-[#DFD9CE] shadow-inner">
+                  <SampleAnalogScene
+                    filterCss={activePresetObj.filterCss}
+                    caption={activePresetObj.name}
+                  />
+                </div>
+                <p className="text-center font-mono text-[10px] text-[#57534E]">
+                  SIMULASI TONE · {activePresetObj.filmCode}
+                </p>
+              </div>
             </div>
           </div>
         )}
@@ -497,17 +809,20 @@ function KumaCreateWizardContent() {
               {[
                 {
                   id: 'live',
+                  badge: 'INSTAN',
                   title: 'Live Reveal (Langsung Muncul)',
                   desc: 'Tamu dapat langsung melihat hasil jepretan di Kuma Vault sesaat setelah memotret.',
                 },
                 {
                   id: 'locked',
+                  badge: 'EKSKLUSIF HOST',
                   title: 'Kunci Hingga Dibuka Manual oleh Host',
                   desc: 'Foto disimpan rahasia di Kuma Vault sampai kamu menekan tombol buka di Dashboard.',
                 },
                 {
                   id: 'scheduled',
-                  title: 'Terjadwal Otomatis (Cuci Cetak)',
+                  badge: 'CUCI CETAK',
+                  title: 'Terjadwal Otomatis (Countdown)',
                   desc: 'Vault terkunci rapat dan terbuka serentak pada tanggal & jam yang kamu tentukan.',
                 },
               ].map((opt) => {
@@ -522,13 +837,18 @@ function KumaCreateWizardContent() {
                         revealMode: opt.id as WizardState['revealMode'],
                       }))
                     }
-                    className={`w-full text-left p-5 rounded-2xl border transition ${
+                    className={`w-full text-left p-5 rounded-2xl border transition-all ${
                       active
-                        ? 'bg-[#1C1B19] text-[#F7F4EF] border-[#1C1B19]'
+                        ? 'bg-[#1C1B19] text-[#F7F4EF] border-[#1C1B19] shadow-md'
                         : 'bg-[#EFECE6] text-[#1C1B19] border-[#DFD9CE] hover:border-[#1C1B19]'
                     }`}
                   >
-                    <p className="font-semibold text-sm">{opt.title}</p>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="font-semibold text-sm">{opt.title}</p>
+                      <span className="font-mono text-[9px] px-2 py-0.5 rounded-full bg-[#B83A2D] text-white">
+                        {opt.badge}
+                      </span>
+                    </div>
                     <p
                       className={`text-xs mt-1 ${
                         active ? 'text-[#DFD9CE]' : 'text-[#57534E]'
@@ -559,7 +879,7 @@ function KumaCreateWizardContent() {
           </div>
         )}
 
-        {/* LANGKAH 5: KARTU MEJA QR (/create/card) */}
+        {/* LANGKAH 5: KARTU MEJA QR DENGAN PRATINJAU A6 REALISTIS (/create/card) */}
         {currentStep.key === 'card' && (
           <div className="space-y-6">
             <div>
@@ -567,63 +887,142 @@ function KumaCreateWizardContent() {
                 05 · KARTU MEJA A6
               </span>
               <h1 className="font-serif text-3xl sm:text-4xl mt-1">
-                Sesuaikan teks pada kartu meja QR
+                Desain & pratinjau kartu meja QR
               </h1>
               <p className="text-xs sm:text-sm text-[#57534E] mt-1.5">
-                Teks ini otomatis dicetak pada template kartu meja A6 siap unduh di Dashboard Host.
+                Kartu meja A6 ini siap diunduh dari Dashboard Host untuk diletakkan di meja tamu.
               </p>
             </div>
 
-            <div className="bg-[#EFECE6] border border-[#DFD9CE] rounded-3xl p-5 sm:p-6 space-y-4">
-              <div>
-                <label className="text-xs font-semibold block mb-1.5">
-                  Label Header Kartu
-                </label>
-                <input
-                  type="text"
-                  maxLength={40}
-                  value={form.tableCardLabel}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, tableCardLabel: e.target.value }))
-                  }
-                  className="w-full px-4 py-2.5 rounded-xl bg-[#F7F4EF] border border-[#DFD9CE] text-xs font-mono uppercase"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold block mb-1.5">
-                  Pesan Ajakan untuk Tamu
-                </label>
-                <textarea
-                  rows={3}
-                  maxLength={180}
-                  value={form.tableCardMessage}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, tableCardMessage: e.target.value }))
-                  }
-                  className="w-full px-4 py-2.5 rounded-xl bg-[#F7F4EF] border border-[#DFD9CE] text-xs"
-                />
-              </div>
-
-              <div className="bg-[#F7F4EF] border border-[#DFD9CE] rounded-2xl p-5 text-center space-y-2 max-w-xs mx-auto shadow-sm">
-                <p className="font-mono text-[10px] tracking-widest text-[#B83A2D] font-bold uppercase">
-                  {form.tableCardLabel || 'MEJA TAMU'}
-                </p>
-                <p className="font-serif text-xl">
-                  {form.title || 'Nama Acara Kamu'}
-                </p>
-                <div className="w-20 h-20 mx-auto rounded-xl border-2 border-dashed border-[#1C1B19]/40 flex items-center justify-center font-mono text-[10px] text-[#57534E]">
-                  QR CODE
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+              <div className="lg:col-span-6 bg-[#EFECE6] border border-[#DFD9CE] rounded-3xl p-5 sm:p-6 space-y-4">
+                <div>
+                  <label className="text-xs font-semibold block mb-1.5">
+                    Tema Warna Kartu
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setForm((prev) => ({ ...prev, tableCardTheme: 'cream' }))}
+                      className={`py-2 px-3 rounded-xl text-xs font-semibold border transition ${
+                        form.tableCardTheme === 'cream'
+                          ? 'bg-[#1C1B19] text-[#F7F4EF] border-[#1C1B19]'
+                          : 'bg-[#F7F4EF] text-[#1C1B19] border-[#DFD9CE]'
+                      }`}
+                    >
+                      Warm Cream
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setForm((prev) => ({ ...prev, tableCardTheme: 'terracotta' }))
+                      }
+                      className={`py-2 px-3 rounded-xl text-xs font-semibold border transition ${
+                        form.tableCardTheme === 'terracotta'
+                          ? 'bg-[#B83A2D] text-[#F7F4EF] border-[#B83A2D]'
+                          : 'bg-[#F7F4EF] text-[#1C1B19] border-[#DFD9CE]'
+                      }`}
+                    >
+                      Terracotta Crimson
+                    </button>
+                  </div>
                 </div>
-                <p className="text-[11px] text-[#57534E] leading-relaxed">
-                  {form.tableCardMessage}
-                </p>
+
+                <div>
+                  <label className="text-xs font-semibold block mb-1.5">
+                    Label Header Kartu
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={40}
+                    value={form.tableCardLabel}
+                    onChange={(e) =>
+                      setForm((prev) => ({ ...prev, tableCardLabel: e.target.value }))
+                    }
+                    className="w-full px-4 py-2.5 rounded-xl bg-[#F7F4EF] border border-[#DFD9CE] text-xs font-mono uppercase"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold block mb-1.5">
+                    Pesan Ajakan untuk Tamu
+                  </label>
+                  <textarea
+                    rows={3}
+                    maxLength={180}
+                    value={form.tableCardMessage}
+                    onChange={(e) =>
+                      setForm((prev) => ({ ...prev, tableCardMessage: e.target.value }))
+                    }
+                    className="w-full px-4 py-2.5 rounded-xl bg-[#F7F4EF] border border-[#DFD9CE] text-xs"
+                  />
+                </div>
+              </div>
+
+              {/* Pratinjau Visual Kartu Meja A6 Berdiri */}
+              <div className="lg:col-span-6 flex justify-center">
+                <div className="relative w-full max-w-[290px]">
+                  <div
+                    className={`rounded-[28px] p-6 text-center space-y-4 shadow-2xl border-2 transition-all duration-300 ${
+                      form.tableCardTheme === 'terracotta'
+                        ? 'bg-[#B83A2D] text-[#F7F4EF] border-[#9E3024]'
+                        : 'bg-[#F7F4EF] text-[#1C1B19] border-[#DFD9CE]'
+                    }`}
+                  >
+                    <div
+                      className={`border rounded-2xl p-5 space-y-3.5 ${
+                        form.tableCardTheme === 'terracotta'
+                          ? 'border-[#F7F4EF]/30'
+                          : 'border-[#1C1B19]/15'
+                      }`}
+                    >
+                      <p
+                        className={`font-mono text-[10px] tracking-[0.2em] font-bold uppercase ${
+                          form.tableCardTheme === 'terracotta'
+                            ? 'text-amber-200'
+                            : 'text-[#B83A2D]'
+                        }`}
+                      >
+                        {form.tableCardLabel || 'MEJA TAMU'}
+                      </p>
+
+                      <h3 className="font-serif text-2xl leading-snug">
+                        {form.title.trim() || 'Nama Acara Kamu'}
+                      </h3>
+
+                      <div
+                        className={`p-3 rounded-2xl inline-block ${
+                          form.tableCardTheme === 'terracotta'
+                            ? 'bg-[#1C1B19]/30'
+                            : 'bg-[#EFECE6]'
+                        }`}
+                      >
+                        <DecorativeQrMatrix dark={form.tableCardTheme !== 'terracotta'} />
+                      </div>
+
+                      <p
+                        className={`text-[11px] leading-relaxed ${
+                          form.tableCardTheme === 'terracotta'
+                            ? 'text-[#F7F4EF]/90'
+                            : 'text-[#57534E]'
+                        }`}
+                      >
+                        {form.tableCardMessage}
+                      </p>
+
+                      <div className="pt-2 border-t border-current/10 flex items-center justify-between font-mono text-[9px] opacity-75">
+                        <span>kuma.</span>
+                        <span>24 EXP · NO APP</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
         )}
 
-        {/* LANGKAH 6: BINGKAI FOTO (/create/frame) */}
+        {/* LANGKAH 6: BINGKAI FOTO DENGAN PRATINJAU POLAROID (/create/frame) */}
         {currentStep.key === 'frame' && (
           <div className="space-y-6">
             <div>
@@ -634,60 +1033,88 @@ function KumaCreateWizardContent() {
                 Pilih gaya bingkai hasil foto
               </h1>
               <p className="text-xs sm:text-sm text-[#57534E] mt-1.5">
-                Setiap foto tamu akan dibingkai rapi dengan stempel tanggal otomatis.
+                Setiap foto tamu otomatis dibingkai dan diberi stempel tanggal analog.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {[
-                {
-                  id: 'paper',
-                  title: 'Warm Paper',
-                  desc: 'Bingkai kertas krem klasik #F7F4EF dengan stempel tanggal.',
-                  swatch: 'bg-[#F7F4EF] border-[#DFD9CE]',
-                },
-                {
-                  id: 'terracotta',
-                  title: 'Terracotta Edition',
-                  desc: 'Aksen garis merah bata khas identitas kuma.',
-                  swatch: 'bg-[#B83A2D] border-[#B83A2D]',
-                },
-                {
-                  id: 'strip35',
-                  title: '35mm Film Strip',
-                  desc: 'Bingkai gelap ala klise film 35mm negatif.',
-                  swatch: 'bg-[#1C1B19] border-[#1C1B19]',
-                },
-              ].map((fr) => {
-                const active = form.frameTheme === fr.id;
-                return (
-                  <button
-                    key={fr.id}
-                    type="button"
-                    onClick={() =>
-                      setForm((prev) => ({
-                        ...prev,
-                        frameTheme: fr.id as WizardState['frameTheme'],
-                      }))
-                    }
-                    className={`text-left p-5 rounded-2xl border transition ${
-                      active
-                        ? 'bg-[#1C1B19] text-[#F7F4EF] border-[#1C1B19]'
-                        : 'bg-[#EFECE6] text-[#1C1B19] border-[#DFD9CE] hover:border-[#1C1B19]'
-                    }`}
-                  >
-                    <div className={`w-10 h-10 rounded-xl border mb-3 ${fr.swatch}`} />
-                    <p className="font-semibold text-sm">{fr.title}</p>
-                    <p
-                      className={`text-xs mt-1 ${
-                        active ? 'text-[#DFD9CE]' : 'text-[#57534E]'
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+              <div className="lg:col-span-7 space-y-3">
+                {[
+                  {
+                    id: 'paper',
+                    title: 'Warm Paper',
+                    desc: 'Bingkai kertas krem klasik #F7F4EF dengan stempel tanggal.',
+                    swatch: 'bg-[#F7F4EF] border-[#DFD9CE]',
+                  },
+                  {
+                    id: 'terracotta',
+                    title: 'Terracotta Edition',
+                    desc: 'Aksen garis merah bata khas identitas kuma.',
+                    swatch: 'bg-[#B83A2D] border-[#B83A2D]',
+                  },
+                  {
+                    id: 'strip35',
+                    title: '35mm Film Strip',
+                    desc: 'Bingkai gelap ala klise film 35mm negatif.',
+                    swatch: 'bg-[#1C1B19] border-[#1C1B19]',
+                  },
+                ].map((fr) => {
+                  const active = form.frameTheme === fr.id;
+                  return (
+                    <button
+                      key={fr.id}
+                      type="button"
+                      onClick={() =>
+                        setForm((prev) => ({
+                          ...prev,
+                          frameTheme: fr.id as WizardState['frameTheme'],
+                        }))
+                      }
+                      className={`w-full text-left p-4 rounded-2xl border flex items-center gap-4 transition ${
+                        active
+                          ? 'bg-[#1C1B19] text-[#F7F4EF] border-[#1C1B19] shadow-md'
+                          : 'bg-[#EFECE6] text-[#1C1B19] border-[#DFD9CE] hover:border-[#1C1B19]'
                       }`}
                     >
-                      {fr.desc}
-                    </p>
-                  </button>
-                );
-              })}
+                      <div className={`w-10 h-10 rounded-xl border shrink-0 ${fr.swatch}`} />
+                      <div>
+                        <p className="font-semibold text-sm">{fr.title}</p>
+                        <p
+                          className={`text-xs mt-0.5 ${
+                            active ? 'text-[#DFD9CE]' : 'text-[#57534E]'
+                          }`}
+                        >
+                          {fr.desc}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Pratinjau Polaroid / Bingkai */}
+              <div className="lg:col-span-5 flex justify-center">
+                <div
+                  className={`w-64 p-3.5 pb-6 rounded-2xl shadow-xl border transition-all duration-300 ${
+                    form.frameTheme === 'strip35'
+                      ? 'bg-[#1C1B19] text-[#F7F4EF] border-[#2B2926]'
+                      : form.frameTheme === 'terracotta'
+                      ? 'bg-[#B83A2D] text-[#F7F4EF] border-[#9E3024]'
+                      : 'bg-[#F7F4EF] text-[#1C1B19] border-[#DFD9CE]'
+                  }`}
+                >
+                  <div className="aspect-[4/5] rounded-xl overflow-hidden">
+                    <SampleAnalogScene
+                      filterCss={activePresetObj.filterCss}
+                      caption={form.title.trim() || 'Momen Spesial'}
+                    />
+                  </div>
+                  <div className="pt-3 flex items-center justify-between font-mono text-[10px]">
+                    <span className="font-bold">kuma.</span>
+                    <span className="opacity-75">01 · 12 · 26</span>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         )}
@@ -752,7 +1179,7 @@ function KumaCreateWizardContent() {
           </div>
         )}
 
-        {/* LANGKAH 8: FITUR LIKES (/create/likes) */}
+        {/* LANGKAH 8: FITUR LIKES DENGAN KARTU INTERAKTIF (/create/likes) */}
         {currentStep.key === 'likes' && (
           <div className="space-y-6">
             <div>
@@ -767,7 +1194,7 @@ function KumaCreateWizardContent() {
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {[
                 {
                   val: true,
@@ -804,6 +1231,23 @@ function KumaCreateWizardContent() {
                 );
               })}
             </div>
+
+            {form.allowLikes && (
+              <div className="bg-[#EFECE6] border border-[#DFD9CE] rounded-2xl p-4 flex items-center justify-between max-w-sm">
+                <span className="text-xs text-[#57534E]">Pratinjau tombol apresiasi:</span>
+                <button
+                  type="button"
+                  onClick={() => setSampleLiked((p) => !p)}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition ${
+                    sampleLiked
+                      ? 'bg-[#B83A2D] text-white'
+                      : 'bg-[#F7F4EF] text-[#1C1B19] border border-[#DFD9CE]'
+                  }`}
+                >
+                  {sampleLiked ? '♥ 18 Suka' : '♡ 17 Suka'}
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -925,6 +1369,7 @@ function KumaCreateWizardContent() {
           </div>
         )}
 
+        {/* Navigasi Bawah Wizard */}
         <div className="mt-8 flex items-center justify-between">
           {currentStepIndex > 0 ? (
             <button
@@ -942,7 +1387,7 @@ function KumaCreateWizardContent() {
             <button
               type="button"
               onClick={handleNext}
-              className="px-7 py-3 rounded-full bg-[#1C1B19] hover:bg-[#B83A2D] text-[#F7F4EF] text-xs font-semibold transition"
+              className="px-7 py-3 rounded-full bg-[#1C1B19] hover:bg-[#B83A2D] text-[#F7F4EF] text-xs font-semibold transition shadow-sm"
             >
               Lanjut →
             </button>
@@ -950,6 +1395,7 @@ function KumaCreateWizardContent() {
         </div>
       </div>
 
+      {/* Modal QRIS Langsung Setelah Memilih Bayar di Langkah 10 */}
       {qrisModal && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-[#F7F4EF] border border-[#DFD9CE] rounded-3xl max-w-sm w-full p-6 text-center space-y-4 shadow-2xl">
