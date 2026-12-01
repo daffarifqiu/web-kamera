@@ -1,4 +1,3 @@
-// Lokasi: src/app/api/events/create/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
@@ -26,28 +25,20 @@ export async function POST(req: NextRequest) {
     const anonKey = cleanEnvValue(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
     const serviceRoleKey = cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY);
 
-    // Validasi format URL Supabase sebelum memanggil SDK
     if (
       !supabaseUrl ||
       !supabaseUrl.startsWith('https://') ||
       supabaseUrl.includes('supabase.com/dashboard')
     ) {
       return NextResponse.json(
-        {
-          error: `Konfigurasi NEXT_PUBLIC_SUPABASE_URL di Vercel belum tepat (terbaca: "${
-            supabaseUrl || 'KOSONG'
-          }"). Gunakan Project URL berformat https://xxxx.supabase.co`,
-        },
+        { error: 'Konfigurasi NEXT_PUBLIC_SUPABASE_URL belum tepat.' },
         { status: 500 }
       );
     }
 
     if (!serviceRoleKey || !anonKey) {
       return NextResponse.json(
-        {
-          error:
-            'SUPABASE_SERVICE_ROLE_KEY atau NEXT_PUBLIC_SUPABASE_ANON_KEY belum terisi di Vercel.',
-        },
+        { error: 'Kunci Supabase belum terisi lengkap.' },
         { status: 500 }
       );
     }
@@ -62,6 +53,27 @@ export async function POST(req: NextRequest) {
     const cleanEmail =
       typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
     const password = typeof body.password === 'string' ? body.password : '';
+
+    const eventCategory =
+      typeof body.eventCategory === 'string' && body.eventCategory.trim()
+        ? body.eventCategory.trim()
+        : 'wedding';
+    const revealMode =
+      typeof body.revealMode === 'string' && body.revealMode.trim()
+        ? body.revealMode.trim()
+        : 'live';
+    const revealAt =
+      typeof body.revealAt === 'string' && body.revealAt.trim()
+        ? body.revealAt.trim()
+        : null;
+    const lockedPreset =
+      typeof body.lockedPreset === 'string' && body.lockedPreset.trim()
+        ? body.lockedPreset.trim()
+        : null;
+    const frameTheme =
+      typeof body.frameTheme === 'string' && body.frameTheme.trim()
+        ? body.frameTheme.trim()
+        : 'paper';
 
     if (rawTitle.length < 3) {
       return NextResponse.json(
@@ -92,7 +104,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 1. Cek apakah slug sudah dipakai acara lain
     const { data: existingEvent, error: slugCheckError } = await supabaseAdmin
       .from('events')
       .select('id')
@@ -113,7 +124,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. Buat akun pengantin baru (atau verifikasi jika email sudah terdaftar)
     let ownerId: string | null = null;
     const { data: createdUser, error: createUserError } =
       await supabaseAdmin.auth.admin.createUser({
@@ -145,7 +155,7 @@ export async function POST(req: NextRequest) {
         ownerId = signInData.user.id;
       } else {
         return NextResponse.json(
-          { error: `Gagal membuat akun pengantin: ${createUserError.message}` },
+          { error: `Gagal membuat akun: ${createUserError.message}` },
           { status: 500 }
         );
       }
@@ -158,14 +168,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 3. Hitung masa aktif Free Trial (berlaku hingga H+3 acara)
     const parsedDate = eventDate ? Date.parse(eventDate) : Date.now();
     const baseTimestamp = Number.isNaN(parsedDate)
       ? Date.now()
       : Math.max(Date.now(), parsedDate);
-    const expiresAt = new Date(baseTimestamp + 3 * 24 * 60 * 60 * 1000).toISOString();
+    const expiresAt = new Date(baseTimestamp + 7 * 24 * 60 * 60 * 1000).toISOString();
 
-    // 4. Simpan acara baru dengan paket Free Trial (5 Tamu x 10 Jepretan)
     const { data: newEvent, error: insertError } = await supabaseAdmin
       .from('events')
       .insert({
@@ -173,9 +181,15 @@ export async function POST(req: NextRequest) {
         slug: cleanSlug,
         title: rawTitle,
         event_date: eventDate || new Date().toISOString().slice(0, 10),
-        package_tier: 'trial',
+        event_category: eventCategory,
+        reveal_mode: revealMode,
+        reveal_at: revealAt,
+        locked_preset: lockedPreset,
+        frame_theme: frameTheme,
+        package_tier: 'trial_5',
         max_guests: 5,
-        shots_per_guest: 10,
+        shots_per_guest: 24,
+        paid_amount: 0,
         guest_gallery_mode: 'own_only',
         expires_at: expiresAt,
       })
@@ -189,12 +203,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 5. Catat aktivitas ke system_logs (non-blocking)
     await supabaseAdmin.from('system_logs').insert({
       level: 'info',
       source: 'event-create',
-      message: `Acara trial baru dibuat: ${newEvent.title} (/e/${newEvent.slug})`,
-      metadata: { event_id: newEvent.id, owner_email: cleanEmail },
+      message: `Kuma Roll baru dibuat: ${newEvent.title} (/e/${newEvent.slug})`,
+      metadata: { event_id: newEvent.id, owner_email: cleanEmail, event_category: eventCategory },
     });
 
     return NextResponse.json({

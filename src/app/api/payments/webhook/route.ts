@@ -1,7 +1,7 @@
-// Lokasi: src/app/api/payments/webhook/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
+import { getPackageById } from '../../../../lib/packages';
 
 function cleanEnvValue(raw?: string): string {
   return (raw || '')
@@ -9,15 +9,6 @@ function cleanEnvValue(raw?: string): string {
     .replace(/^["']+|["']+$/g, '')
     .replace(/\/+$/, '');
 }
-
-const TIER_SPECS: Record<
-  string,
-  { maxGuests: number; shotsPerGuest: number; activeDays: number }
-> = {
-  intimate: { maxGuests: 50, shotsPerGuest: 25, activeDays: 7 },
-  grand: { maxGuests: 150, shotsPerGuest: 30, activeDays: 14 },
-  unlimited: { maxGuests: 500, shotsPerGuest: 50, activeDays: 30 },
-};
 
 export async function POST(req: NextRequest) {
   try {
@@ -55,7 +46,7 @@ export async function POST(req: NextRequest) {
 
     const { data: payment, error: findError } = await supabaseAdmin
       .from('payments')
-      .select('id, event_id, package_tier, status')
+      .select('id, event_id, package_tier, amount, status')
       .eq('order_id', order_id)
       .single();
 
@@ -89,11 +80,11 @@ export async function POST(req: NextRequest) {
         })
         .eq('id', payment.id);
 
-      const spec = TIER_SPECS[payment.package_tier];
-      if (payment.event_id && spec) {
+      const targetPkg = getPackageById(payment.package_tier);
+      if (payment.event_id && targetPkg) {
         const { data: currentEvent } = await supabaseAdmin
           .from('events')
-          .select('expires_at')
+          .select('expires_at, paid_amount')
           .eq('id', payment.event_id)
           .single();
 
@@ -102,15 +93,19 @@ export async function POST(req: NextRequest) {
           : Date.now();
         const baseMs = Math.max(Date.now(), currentExpiryMs);
         const nextExpiresAt = new Date(
-          baseMs + spec.activeDays * 24 * 60 * 60 * 1000
+          baseMs + 365 * 24 * 60 * 60 * 1000
         ).toISOString();
+
+        const newPaidAmount =
+          (Number(currentEvent?.paid_amount) || 0) + (Number(payment.amount) || 0);
 
         await supabaseAdmin
           .from('events')
           .update({
-            package_tier: payment.package_tier,
-            max_guests: spec.maxGuests,
-            shots_per_guest: spec.shotsPerGuest,
+            package_tier: targetPkg.id,
+            max_guests: targetPkg.maxGuests,
+            shots_per_guest: targetPkg.shotsPerGuest,
+            paid_amount: Math.max(newPaidAmount, targetPkg.price),
             expires_at: nextExpiresAt,
           })
           .eq('id', payment.event_id);

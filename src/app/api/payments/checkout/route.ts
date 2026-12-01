@@ -1,6 +1,10 @@
-// Lokasi: src/app/api/payments/checkout/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import {
+  KUMA_PACKAGES,
+  PackageTierId,
+  calculateUpgradeDifference,
+} from '../../../../lib/packages';
 
 function cleanEnvValue(raw?: string): string {
   return (raw || '')
@@ -8,33 +12,6 @@ function cleanEnvValue(raw?: string): string {
     .replace(/^["']+|["']+$/g, '')
     .replace(/\/+$/, '');
 }
-
-const PACKAGE_CATALOG: Record<
-  string,
-  { name: string; price: number; maxGuests: number; shotsPerGuest: number; activeDays: number }
-> = {
-  intimate: {
-    name: 'Paket Intimate',
-    price: 149000,
-    maxGuests: 50,
-    shotsPerGuest: 25,
-    activeDays: 7,
-  },
-  grand: {
-    name: 'Paket Grand Wedding',
-    price: 299000,
-    maxGuests: 150,
-    shotsPerGuest: 30,
-    activeDays: 14,
-  },
-  unlimited: {
-    name: 'Paket Unlimited Event',
-    price: 499000,
-    maxGuests: 500,
-    shotsPerGuest: 50,
-    activeDays: 30,
-  },
-};
 
 export async function POST(req: NextRequest) {
   try {
@@ -60,20 +37,20 @@ export async function POST(req: NextRequest) {
 
     const body = await req.json();
     const slug = typeof body.slug === 'string' ? body.slug.trim() : '';
-    const packageTier =
+    const rawTier =
       typeof body.packageTier === 'string' ? body.packageTier.trim().toLowerCase() : '';
 
-    const selectedPlan = PACKAGE_CATALOG[packageTier];
-    if (!slug || !selectedPlan) {
+    const validTier = KUMA_PACKAGES.find((p) => p.id === rawTier);
+    if (!slug || !validTier || validTier.price <= 0) {
       return NextResponse.json(
-        { error: 'Pilihan paket tidak valid.' },
+        { error: 'Pilihan paket tujuan tidak valid.' },
         { status: 400 }
       );
     }
 
     const { data: event, error: eventError } = await supabaseAdmin
       .from('events')
-      .select('id, owner_id, slug, title')
+      .select('id, owner_id, slug, title, package_tier, max_guests, paid_amount')
       .eq('slug', slug)
       .single();
 
@@ -85,6 +62,25 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Akses ditolak.' }, { status: 403 });
     }
 
+    if (validTier.maxGuests <= (event.max_guests || 5)) {
+      return NextResponse.json(
+        { error: 'Pilih kapasitas tamu yang lebih besar dari paket aktif saat ini.' },
+        { status: 400 }
+      );
+    }
+
+    const { targetPackage, alreadyPaid, amountToPay } = calculateUpgradeDifference(
+      event.paid_amount || 0,
+      validTier.id as PackageTierId
+    );
+
+    if (amountToPay <= 0) {
+      return NextResponse.json(
+        { error: 'Tidak ada selisih tagihan yang perlu dibayar.' },
+        { status: 400 }
+      );
+    }
+
     const serverKey = cleanEnvValue(process.env.MIDTRANS_SERVER_KEY);
     if (!serverKey) {
       return NextResponse.json(
@@ -94,7 +90,7 @@ export async function POST(req: NextRequest) {
     }
 
     const shortId = event.id.replace(/-/g, '').slice(0, 8).toUpperCase();
-    const orderId = `DC-${shortId}-${Date.now()}`;
+    const orderId = `KUMA-${shortId}-${Date.now()}`;
 
     const isProd = cleanEnvValue(process.env.MIDTRANS_IS_PRODUCTION) === 'true';
     const midtransUrl = isProd
@@ -114,7 +110,7 @@ export async function POST(req: NextRequest) {
         payment_type: 'qris',
         transaction_details: {
           order_id: orderId,
-          gross_amount: selectedPlan.price,
+          gross_amount: amountToPay,
         },
         custom_expiry: {
           expiry_duration: 15,
@@ -146,14 +142,13 @@ export async function POST(req: NextRequest) {
     const { error: insertPayError } = await supabaseAdmin.from('payments').insert({
       order_id: orderId,
       event_id: event.id,
-      package_tier: packageTier,
-      amount: selectedPlan.price,
+      package_tier: targetPackage.id,
+      amount: amountToPay,
       status: 'pending',
       payment_method: 'qris',
     });
 
     if (insertPayError) {
-      console.error('Insert payment error:', insertPayError);
       return NextResponse.json(
         { error: 'Gagal menyimpan catatan transaksi.' },
         { status: 500 }
@@ -163,8 +158,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       ok: true,
       orderId,
-      packageName: selectedPlan.name,
-      amount: selectedPlan.price,
+      packageName: targetPackage.name,
+      targetPrice: targetPackage.price,
+      alreadyPaid,
+      amount: amountToPay,
       qrImageUrl,
       expiryTime: midtransJson.expiry_time || null,
     });

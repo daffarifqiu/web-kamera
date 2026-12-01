@@ -1,16 +1,27 @@
-// Lokasi: src/app/dashboard/[slug]/page.tsx
 'use client';
 
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { createClient, Session } from '@supabase/supabase-js';
 import JSZip from 'jszip';
+import {
+  KUMA_PACKAGES,
+  PackageTierId,
+  calculateUpgradeDifference,
+  getPackageById,
+} from '../../../../lib/packages';
 
 let cachedSupabase: ReturnType<typeof createClient> | null = null;
 function getSupabase() {
   if (!cachedSupabase) {
-    const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co').trim().replace(/^["']+|["']+$/g, '').replace(/\/+$/, '');
-    const key = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder-key').trim().replace(/^["']+|["']+$/g, '');
+    const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co')
+      .trim()
+      .replace(/^["']+|["']+$/g, '')
+      .replace(/\/+$/, '');
+    const key = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder-key')
+      .trim()
+      .replace(/^["']+|["']+$/g, '');
     cachedSupabase = createClient(url, key);
   }
   return cachedSupabase;
@@ -21,6 +32,8 @@ interface PhotoItem {
   r2_object_key: string;
   r2_preview_key: string | null;
   filter_used: string;
+  preset: string;
+  guest_name: string;
   is_hidden: boolean;
   created_at: string;
   previewUrl: string;
@@ -34,8 +47,17 @@ interface DashboardResponse {
     slug: string;
     title: string;
     event_date: string;
+    event_category: string;
+    reveal_mode: 'live' | 'locked' | 'scheduled';
+    reveal_at: string | null;
+    locked_preset: string | null;
+    frame_theme: 'paper' | 'terracotta' | 'strip35';
+    table_card_label: string;
+    table_card_message: string;
     package_tier: string;
     max_guests: number;
+    shots_per_guest: number;
+    paid_amount: number;
     guest_gallery_mode: 'own_only' | 'all_photos';
     expires_at: string;
   };
@@ -50,6 +72,8 @@ interface DashboardResponse {
 interface QrisCheckoutSession {
   orderId: string;
   packageName: string;
+  targetPrice: number;
+  alreadyPaid: number;
   amount: number;
   qrImageUrl: string | null;
   expiryTime: string | null;
@@ -59,63 +83,12 @@ type GalleryFetchResult =
   | { ok: true; data: DashboardResponse }
   | { ok: false; error: string };
 
-const UPGRADE_PACKAGES = [
-  {
-    tier: 'intimate',
-    name: 'Paket Intimate',
-    priceLabel: 'Rp 149.000',
-    guestsLabel: 'Maksimal 50 Tamu',
-    shotsLabel: '25 Jepretan / Tamu (Total 1.250 Foto HD)',
-    durationLabel: 'Masa aktif diperpanjang +7 Hari',
-  },
-  {
-    tier: 'grand',
-    name: 'Paket Grand Wedding',
-    priceLabel: 'Rp 299.000',
-    guestsLabel: 'Maksimal 150 Tamu',
-    shotsLabel: '30 Jepretan / Tamu (Total 4.500 Foto HD)',
-    durationLabel: 'Masa aktif diperpanjang +14 Hari',
-  },
-  {
-    tier: 'unlimited',
-    name: 'Paket Unlimited Event',
-    priceLabel: 'Rp 499.000',
-    guestsLabel: 'Maksimal 500 Tamu',
-    shotsLabel: '50 Jepretan / Tamu (Total 25.000 Foto HD)',
-    durationLabel: 'Masa aktif diperpanjang +30 Hari',
-  },
-];
-
-async function fetchGalleryFromApi(
-  accessToken: string,
-  slug: string
-): Promise<GalleryFetchResult> {
-  try {
-    const res = await fetch(`/api/dashboard/events/${slug}/photos`, {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
-    const json = await res.json();
-
-    if (!res.ok) {
-      return {
-        ok: false,
-        error:
-          json.error === 'FORBIDDEN_NOT_OWNER'
-            ? 'Akun ini bukan pemilik acara tersebut.'
-            : 'Gagal memuat galeri acara.',
-      };
-    }
-
-    return { ok: true, data: json as DashboardResponse };
-  } catch {
-    return {
-      ok: false,
-      error: 'Terjadi gangguan jaringan saat mengambil data galeri.',
-    };
-  }
+function formatRupiah(amount: number): string {
+  if (amount <= 0) return 'Gratis';
+  return 'Rp ' + amount.toLocaleString('id-ID');
 }
 
-function HostGalleryDashboardContent() {
+function HostDashboardContent() {
   const params = useParams<{ slug: string }>();
   const slug = Array.isArray(params?.slug) ? params.slug[0] : params?.slug;
 
@@ -124,157 +97,369 @@ function HostGalleryDashboardContent() {
   const [email, setEmail] = useState<string>('');
   const [password, setPassword] = useState<string>('');
   const [loginError, setLoginError] = useState<string | null>(null);
+  const [submittingLogin, setSubmittingLogin] = useState<boolean>(false);
 
-  const [data, setData] = useState<DashboardResponse | null>(null);
-  const [fetchError, setFetchError] = useState<string | null>(null);
-  const [isLoadingData, setIsLoadingData] = useState<boolean>(false);
-  const [filterTab, setFilterTab] = useState<'all' | 'visible' | 'hidden'>('all');
-  const [updatingId, setUpdatingId] = useState<string | null>(null);
-  const [copiedLink, setCopiedLink] = useState<boolean>(false);
+  const [dashboardData, setDashboardData] = useState<DashboardResponse | null>(null);
+  const [loadingData, setLoadingData] = useState<boolean>(false);
+  const [accessError, setAccessError] = useState<string | null>(null);
 
-  const [isSelectMode, setIsSelectMode] = useState<boolean>(false);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  // Navigasi 3 Tab kuma.
+  const [activeTab, setActiveTab] = useState<'gallery' | 'settings' | 'tablecard'>('gallery');
+
+  // Filter & Moderasi Galeri
+  const [statusFilter, setStatusFilter] = useState<'all' | 'visible' | 'hidden'>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [togglingPhotoId, setTogglingPhotoId] = useState<string | null>(null);
+  const [lightboxPhoto, setLightboxPhoto] = useState<PhotoItem | null>(null);
+  const [isDownloadingZip, setIsDownloadingZip] = useState<boolean>(false);
   const [zipProgress, setZipProgress] = useState<string | null>(null);
+  const [copiedGuestUrl, setCopiedGuestUrl] = useState<boolean>(false);
 
-  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  // Pengaturan Acara & Reveal (Tab 2)
+  const [titleInput, setTitleInput] = useState<string>('');
+  const [eventDateInput, setEventDateInput] = useState<string>('');
+  const [eventCategoryInput, setEventCategoryInput] = useState<string>('wedding');
+  const [galleryModeInput, setGalleryModeInput] = useState<'own_only' | 'all_photos'>('own_only');
+  const [revealModeInput, setRevealModeInput] = useState<'live' | 'locked' | 'scheduled'>('live');
+  const [revealAtInput, setRevealAtInput] = useState<string>('');
+  const [lockedPresetInput, setLockedPresetInput] = useState<string>('');
+  const [frameThemeInput, setFrameThemeInput] = useState<'paper' | 'terracotta' | 'strip35'>('paper');
+  const [savingSettings, setSavingSettings] = useState<boolean>(false);
+  const [settingsSavedMsg, setSettingsSavedMsg] = useState<string | null>(null);
 
+  // Kartu Meja QR A6 (Tab 3)
+  const [tableLabelInput, setTableLabelInput] = useState<string>('MEJA TAMU');
+  const [tableMessageInput, setTableMessageInput] = useState<string>(
+    'Scan QR untuk memotret 24 ekspose analog. Foto terkumpul di Kuma Vault.'
+  );
+  const [savingTableCard, setSavingTableCard] = useState<boolean>(false);
+  const [tableCardSavedMsg, setTableCardSavedMsg] = useState<string | null>(null);
+
+  // Modal Tambah Pax (Bayar Selisih 8 Jenjang)
   const [showUpgradeModal, setShowUpgradeModal] = useState<boolean>(false);
-  const [creatingCheckoutTier, setCreatingCheckoutTier] = useState<string | null>(null);
+  const [selectedTargetTier, setSelectedTargetTier] = useState<PackageTierId>('pax_50');
+  const [isCreatingQris, setIsCreatingQris] = useState<boolean>(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [qrisSession, setQrisSession] = useState<QrisCheckoutSession | null>(null);
-  const [upgradeSuccessBanner, setUpgradeSuccessBanner] = useState<string | null>(null);
-
-  const accessToken = session?.access_token;
 
   useEffect(() => {
-    getSupabase().auth.getSession().then(({ data: { session: current } }) => {
-      setSession(current);
+    const supabase = getSupabase();
+    let mounted = true;
+
+    supabase.auth.getSession().then(({ data }) => {
+      if (!mounted) return;
+      setSession(data.session);
       setAuthLoading(false);
     });
 
-    const {
-      data: { subscription },
-    } = getSupabase().auth.onAuthStateChange((_ev, updated) => {
-      setSession(updated);
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (!mounted) return;
+      setSession(nextSession);
+      setAuthLoading(false);
     });
 
-    return () => subscription.unsubscribe();
+    return () => {
+      mounted = false;
+      listener.subscription.unsubscribe();
+    };
   }, []);
 
+  const syncFormFromEvent = (ev: DashboardResponse['event']) => {
+    setTitleInput(ev.title || '');
+    setEventDateInput(ev.event_date || '');
+    setEventCategoryInput(ev.event_category || 'wedding');
+    setGalleryModeInput(ev.guest_gallery_mode || 'own_only');
+    setRevealModeInput(ev.reveal_mode || 'live');
+    setRevealAtInput(ev.reveal_at ? ev.reveal_at.slice(0, 16) : '');
+    setLockedPresetInput(ev.locked_preset || '');
+    setFrameThemeInput(ev.frame_theme || 'paper');
+    setTableLabelInput(ev.table_card_label || 'MEJA TAMU');
+    setTableMessageInput(
+      ev.table_card_message ||
+        'Scan QR untuk memotret 24 ekspose analog. Foto terkumpul di Kuma Vault.'
+    );
+  };
+
+  const fetchDashboard = useCallback(
+    async (accessToken: string): Promise<GalleryFetchResult> => {
+      if (!slug) return { ok: false, error: 'Slug acara tidak valid.' };
+
+      const res = await fetch(`/api/dashboard/events/${slug}/photos`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        cache: 'no-store',
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        if (res.status === 403) {
+          return {
+            ok: false,
+            error: 'Akun ini bukan pemilik acara tersebut. Login memakai email pembuat acara.',
+          };
+        }
+        if (res.status === 404) {
+          return { ok: false, error: 'Acara tidak ditemukan.' };
+        }
+        return { ok: false, error: data.error || 'Gagal memuat data dashboard.' };
+      }
+
+      return { ok: true, data };
+    },
+    [slug]
+  );
+
   useEffect(() => {
-    if (!accessToken || !slug) return;
+    if (!session?.access_token || !slug) return;
     let active = true;
 
-    const timer = window.setTimeout(async () => {
-      setIsLoadingData(true);
-      setFetchError(null);
-
-      const result = await fetchGalleryFromApi(accessToken, slug);
+    const runLoad = async () => {
+      setLoadingData(true);
+      setAccessError(null);
+      const result = await fetchDashboard(session.access_token);
       if (!active) return;
 
       if (result.ok) {
-        setData(result.data);
+        setDashboardData(result.data);
+        syncFormFromEvent(result.data.event);
+        const nextPkg = KUMA_PACKAGES.find(
+          (p) => p.maxGuests > (result.data.event.max_guests || 5)
+        );
+        if (nextPkg) {
+          setSelectedTargetTier(nextPkg.id);
+        }
       } else {
-        setFetchError(result.error);
+        setAccessError(result.error);
       }
-      setIsLoadingData(false);
-    }, 0);
+      setLoadingData(false);
+    };
 
+    void runLoad();
     return () => {
       active = false;
-      window.clearTimeout(timer);
     };
-  }, [accessToken, slug]);
+  }, [session?.access_token, slug, fetchDashboard]);
 
-  useEffect(() => {
-    if (!showUpgradeModal || !qrisSession || !accessToken || !slug) return;
-
-    const baselineTier = data?.event.package_tier;
-    const baselineGuests = data?.event.max_guests;
-
-    const intervalId = window.setInterval(async () => {
-      const result = await fetchGalleryFromApi(accessToken, slug);
-      if (result.ok) {
-        const updated = result.data;
-        if (
-          updated.event.package_tier !== baselineTier ||
-          updated.event.max_guests !== baselineGuests
-        ) {
-          setData(updated);
-          setQrisSession(null);
-          setShowUpgradeModal(false);
-          setUpgradeSuccessBanner(
-            `Upgrade berhasil! Paket ${updated.event.package_tier.toUpperCase()} (${updated.event.max_guests} tamu) sudah aktif.`
-          );
-        }
-      }
-    }, 4000);
-
-    return () => window.clearInterval(intervalId);
-  }, [
-    showUpgradeModal,
-    qrisSession,
-    accessToken,
-    slug,
-    data?.event.package_tier,
-    data?.event.max_guests,
-  ]);
-
-  const handleManualRefresh = async () => {
-    if (!accessToken || !slug) return;
-    setIsLoadingData(true);
-    setFetchError(null);
-
-    const result = await fetchGalleryFromApi(accessToken, slug);
+  const refreshDashboard = async () => {
+    if (!session?.access_token) return;
+    setLoadingData(true);
+    const result = await fetchDashboard(session.access_token);
     if (result.ok) {
-      setData(result.data);
+      setDashboardData(result.data);
+      syncFormFromEvent(result.data.event);
+      setAccessError(null);
     } else {
-      setFetchError(result.error);
+      setAccessError(result.error);
     }
-    setIsLoadingData(false);
+    setLoadingData(false);
   };
-
-  const filteredPhotos = (data?.photos || []).filter((photo) => {
-    if (filterTab === 'visible') return !photo.is_hidden;
-    if (filterTab === 'hidden') return photo.is_hidden;
-    return true;
-  });
-
-  useEffect(() => {
-    if (lightboxIndex === null) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setLightboxIndex(null);
-      if (e.key === 'ArrowRight') {
-        setLightboxIndex((prev) =>
-          prev !== null && prev < filteredPhotos.length - 1 ? prev + 1 : prev
-        );
-      }
-      if (e.key === 'ArrowLeft') {
-        setLightboxIndex((prev) => (prev !== null && prev > 0 ? prev - 1 : prev));
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [lightboxIndex, filteredPhotos.length]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
-    const { error } = await getSupabase().auth.signInWithPassword({ email, password });
-    if (error) setLoginError('Email atau password salah.');
+    setSubmittingLogin(true);
+
+    try {
+      const { error } = await getSupabase().auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
+      if (error) {
+        setLoginError('Email atau password tidak sesuai.');
+      }
+    } catch {
+      setLoginError('Terjadi gangguan jaringan saat login.');
+    } finally {
+      setSubmittingLogin(false);
+    }
   };
 
-  const handleCopyGuestLink = () => {
-    if (!slug) return;
-    const guestUrl = `${window.location.origin}/e/${slug}`;
-    void navigator.clipboard.writeText(guestUrl);
-    setCopiedLink(true);
-    window.setTimeout(() => setCopiedLink(false), 2000);
+  const handleLogout = async () => {
+    await getSupabase().auth.signOut();
+    setDashboardData(null);
+    setAccessError(null);
   };
 
-  const handleStartQrisUpgrade = async (packageTier: string) => {
-    if (!accessToken || !slug) return;
-    setCreatingCheckoutTier(packageTier);
+  const handleToggleVaultLock = async () => {
+    if (!session?.access_token || !slug || !dashboardData) return;
+    const currentlyLocked = dashboardData.event.reveal_mode === 'locked';
+    const nextMode = currentlyLocked ? 'live' : 'locked';
+
+    setSavingSettings(true);
+    try {
+      const res = await fetch(`/api/dashboard/events/${slug}/photos`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ revealMode: nextMode }),
+      });
+      if (res.ok) {
+        await refreshDashboard();
+      }
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!session?.access_token || !slug) return;
+    setSavingSettings(true);
+    setSettingsSavedMsg(null);
+
+    try {
+      const res = await fetch(`/api/dashboard/events/${slug}/photos`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          title: titleInput,
+          eventDate: eventDateInput,
+          eventCategory: eventCategoryInput,
+          guestGalleryMode: galleryModeInput,
+          revealMode: revealModeInput,
+          revealAt: revealAtInput ? new Date(revealAtInput).toISOString() : null,
+          lockedPreset: lockedPresetInput || null,
+          frameTheme: frameThemeInput,
+        }),
+      });
+
+      if (res.ok) {
+        await refreshDashboard();
+        setSettingsSavedMsg('Pengaturan acara & Kuma Vault tersimpan.');
+        window.setTimeout(() => setSettingsSavedMsg(null), 3000);
+      }
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const handleSaveTableCard = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!session?.access_token || !slug) return;
+    setSavingTableCard(true);
+    setTableCardSavedMsg(null);
+
+    try {
+      const res = await fetch(`/api/dashboard/events/${slug}/photos`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          tableCardLabel: tableLabelInput,
+          tableCardMessage: tableMessageInput,
+        }),
+      });
+
+      if (res.ok) {
+        await refreshDashboard();
+        setTableCardSavedMsg('Teks kartu meja tersimpan.');
+        window.setTimeout(() => setTableCardSavedMsg(null), 3000);
+      }
+    } finally {
+      setSavingTableCard(false);
+    }
+  };
+
+  const handleTogglePhotoHidden = async (photo: PhotoItem) => {
+    if (!session?.access_token || !slug) return;
+    setTogglingPhotoId(photo.id);
+    try {
+      const res = await fetch(`/api/dashboard/events/${slug}/photos`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          photoId: photo.id,
+          isHidden: !photo.is_hidden,
+        }),
+      });
+
+      if (res.ok) {
+        setDashboardData((prev) => {
+          if (!prev) return prev;
+          const updatedPhotos = prev.photos.map((p) =>
+            p.id === photo.id ? { ...p, is_hidden: !photo.is_hidden } : p
+          );
+          return {
+            ...prev,
+            stats: {
+              ...prev.stats,
+              hiddenPhotos: updatedPhotos.filter((p) => p.is_hidden).length,
+            },
+            photos: updatedPhotos,
+          };
+        });
+      }
+    } finally {
+      setTogglingPhotoId(null);
+    }
+  };
+
+  const handleDownloadAllZip = async () => {
+    if (!dashboardData || isDownloadingZip) return;
+    const targets = dashboardData.photos.filter((p) => !p.is_hidden);
+    if (targets.length === 0) {
+      alert('Tidak ada foto tampil untuk diunduh.');
+      return;
+    }
+
+    setIsDownloadingZip(true);
+    setZipProgress(`Menyiapkan 0/${targets.length} foto...`);
+
+    try {
+      const zip = new JSZip();
+      let successCount = 0;
+
+      for (let i = 0; i < targets.length; i++) {
+        const p = targets[i];
+        setZipProgress(`Mengunduh ${i + 1}/${targets.length}...`);
+        try {
+          const response = await fetch(p.downloadUrl);
+          if (!response.ok) continue;
+          const blob = await response.blob();
+          const num = String(i + 1).padStart(3, '0');
+          const safeGuest = (p.guest_name || 'tamu')
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-');
+          zip.file(`kuma-${slug}-${num}-${safeGuest}.jpg`, blob);
+          successCount++;
+        } catch {
+          // Lewati foto yang gagal diunduh agar proses tetap jalan
+        }
+      }
+
+      if (successCount === 0) {
+        alert('Gagal mengunduh file foto dari penyimpanan.');
+        return;
+      }
+
+      setZipProgress('Mengemas file .ZIP...');
+      const zipBlob = await zip.generateAsync({ type: 'blob' });
+      const url = URL.createObjectURL(zipBlob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `kuma-${slug}-HD.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } finally {
+      setIsDownloadingZip(false);
+      setZipProgress(null);
+    }
+  };
+
+  const handleStartQrisUpgrade = async () => {
+    if (!session?.access_token || !slug) return;
+    setIsCreatingQris(true);
     setCheckoutError(null);
 
     try {
@@ -282,667 +467,842 @@ function HostGalleryDashboardContent() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
+          Authorization: `Bearer ${session.access_token}`,
         },
-        body: JSON.stringify({ slug, packageTier }),
+        body: JSON.stringify({
+          slug,
+          packageTier: selectedTargetTier,
+        }),
       });
 
-      const json = await res.json();
-      if (!res.ok || !json.ok) {
-        setCheckoutError(json.error || 'Gagal membuat transaksi QRIS.');
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setCheckoutError(data.error || 'Gagal membuat kode pembayaran QRIS.');
         return;
       }
 
       setQrisSession({
-        orderId: json.orderId,
-        packageName: json.packageName,
-        amount: json.amount,
-        qrImageUrl: json.qrImageUrl,
-        expiryTime: json.expiryTime,
+        orderId: data.orderId,
+        packageName: data.packageName,
+        targetPrice: data.targetPrice,
+        alreadyPaid: data.alreadyPaid || 0,
+        amount: data.amount,
+        qrImageUrl: data.qrImageUrl || null,
+        expiryTime: data.expiryTime || null,
       });
     } catch {
-      setCheckoutError('Gangguan jaringan saat membuat kode QRIS.');
+      setCheckoutError('Terjadi gangguan jaringan saat menghubungi server pembayaran.');
     } finally {
-      setCreatingCheckoutTier(null);
+      setIsCreatingQris(false);
     }
   };
 
-  const handleChangeGuestMode = async (mode: 'own_only' | 'all_photos') => {
-    if (!accessToken || !slug || !data) return;
-
-    const res = await fetch(`/api/dashboard/events/${slug}/photos`, {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({ guestGalleryMode: mode }),
-    });
-
-    if (res.ok) {
-      setData({
-        ...data,
-        event: { ...data.event, guest_gallery_mode: mode },
-      });
-    }
-  };
-
-  const handleToggleHidePhoto = async (photo: PhotoItem) => {
-    if (!accessToken || !slug || !data) return;
-    setUpdatingId(photo.id);
-
-    try {
-      const nextHidden = !photo.is_hidden;
-      const res = await fetch(`/api/dashboard/events/${slug}/photos`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({ photoId: photo.id, isHidden: nextHidden }),
-      });
-
-      if (res.ok) {
-        const updatedPhotos = data.photos.map((p) =>
-          p.id === photo.id ? { ...p, is_hidden: nextHidden } : p
-        );
-        setData({
-          ...data,
-          stats: {
-            ...data.stats,
-            hiddenPhotos: updatedPhotos.filter((p) => p.is_hidden).length,
-          },
-          photos: updatedPhotos,
-        });
-      }
-    } finally {
-      setUpdatingId(null);
-    }
-  };
-
-  const toggleSelectPhoto = (id: string) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
-  const handleSelectAllFiltered = () => {
-    if (selectedIds.size === filteredPhotos.length) {
-      setSelectedIds(new Set());
-    } else {
-      setSelectedIds(new Set(filteredPhotos.map((p) => p.id)));
-    }
-  };
-
-  const downloadPhotosAsZip = async (targetPhotos: PhotoItem[], zipSuffix: string) => {
-    if (!slug || targetPhotos.length === 0) return;
-
-    setZipProgress(`Menyiapkan 0 / ${targetPhotos.length} foto HD...`);
-    try {
-      const zip = new JSZip();
-
-      for (let i = 0; i < targetPhotos.length; i++) {
-        const photo = targetPhotos[i];
-        setZipProgress(`Mengemas ${i + 1} / ${targetPhotos.length} foto HD...`);
-
-        const response = await fetch(photo.originalUrl);
-        if (!response.ok) continue;
-        const blob = await response.blob();
-        const fileName = `${slug}-HD-${String(i + 1).padStart(3, '0')}.jpg`;
-        zip.file(fileName, blob);
-      }
-
-      setZipProgress('Membuat file ZIP...');
-      const zipBlob = await zip.generateAsync({ type: 'blob' });
-      const blobUrl = URL.createObjectURL(zipBlob);
-
-      const link = document.createElement('a');
-      link.href = blobUrl;
-      link.download = `${slug}-${zipSuffix}.zip`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(blobUrl);
-    } catch {
-      alert('Gagal mengemas file ZIP. Pastikan koneksi internet stabil.');
-    } finally {
-      setZipProgress(null);
-    }
+  const handleCopyGuestUrl = () => {
+    if (!slug) return;
+    const fullUrl = `${window.location.origin}/e/${slug}`;
+    void navigator.clipboard.writeText(fullUrl);
+    setCopiedGuestUrl(true);
+    window.setTimeout(() => setCopiedGuestUrl(false), 2500);
   };
 
   if (authLoading) {
     return (
-      <main className="min-h-screen bg-neutral-950 text-white flex items-center justify-center">
-        <p className="text-sm text-neutral-400">Memeriksa sesi login...</p>
+      <main className="min-h-screen bg-[#F7F4EF] text-[#1C1B19] flex items-center justify-center">
+        <p className="text-xs font-mono text-[#57534E]">Memeriksa sesi host...</p>
       </main>
     );
   }
 
+  // Layar Login Host
   if (!session) {
     return (
-      <main className="min-h-screen bg-neutral-950 text-white flex items-center justify-center p-6">
+      <main className="min-h-screen bg-[#F7F4EF] text-[#1C1B19] flex items-center justify-center p-4">
         <form
           onSubmit={handleLogin}
-          className="w-full max-w-sm bg-neutral-900 border border-neutral-800 rounded-2xl p-6 space-y-4"
+          className="w-full max-w-sm bg-[#EFECE6] border border-[#DFD9CE] rounded-3xl p-7 space-y-4 shadow-xl"
         >
-          <h1 className="text-xl font-bold">Masuk ke Galeri Pengantin</h1>
+          <div>
+            <span className="font-bold text-xl">
+              kuma<span className="text-[#B83A2D]">.</span>
+            </span>
+            <h1 className="font-serif text-3xl mt-1">Dashboard Host</h1>
+            <p className="text-xs text-[#57534E] mt-1 font-mono truncate">
+              Acara: /{slug}
+            </p>
+          </div>
+
           {loginError && (
-            <p className="text-xs text-red-400 bg-red-950/50 border border-red-800 p-3 rounded-lg">
+            <p className="text-xs text-[#B83A2D] bg-[#B83A2D]/10 border border-[#B83A2D]/30 p-3 rounded-xl">
               {loginError}
             </p>
           )}
-          <input
-            type="email"
-            required
-            placeholder="Email pengantin"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="w-full px-3 py-2 bg-neutral-950 border border-neutral-700 rounded-lg text-sm"
-          />
-          <input
-            type="password"
-            required
-            placeholder="Password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="w-full px-3 py-2 bg-neutral-950 border border-neutral-700 rounded-lg text-sm"
-          />
+
+          <div className="space-y-1">
+            <label className="text-xs font-semibold text-[#1C1B19]">Email</label>
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="w-full px-3.5 py-2.5 bg-[#F7F4EF] border border-[#DFD9CE] focus:border-[#B83A2D] rounded-xl text-sm outline-none"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-xs font-semibold text-[#1C1B19]">Password</label>
+            <input
+              type="password"
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="w-full px-3.5 py-2.5 bg-[#F7F4EF] border border-[#DFD9CE] focus:border-[#B83A2D] rounded-xl text-sm outline-none"
+            />
+          </div>
+
           <button
             type="submit"
-            className="w-full py-2.5 bg-amber-500 hover:bg-amber-400 text-black font-semibold rounded-lg text-sm"
+            disabled={submittingLogin}
+            className="w-full py-3 rounded-full bg-[#B83A2D] hover:bg-[#9E2F24] text-[#F7F4EF] font-semibold text-sm transition disabled:opacity-50"
           >
-            Buka Galeri
+            {submittingLogin ? 'Masuk...' : 'Masuk Dashboard'}
           </button>
         </form>
       </main>
     );
   }
 
-  const visiblePhotos = (data?.photos || []).filter((p) => !p.is_hidden);
-  const selectedPhotosList = (data?.photos || []).filter((p) => selectedIds.has(p.id));
+  if (accessError) {
+    return (
+      <main className="min-h-screen bg-[#F7F4EF] text-[#1C1B19] flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-[#EFECE6] border border-[#DFD9CE] rounded-3xl p-7 text-center space-y-4">
+          <h1 className="font-serif text-3xl text-[#B83A2D]">Akses Terbatas</h1>
+          <p className="text-xs text-[#57534E] leading-relaxed">{accessError}</p>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="px-5 py-2.5 rounded-full bg-[#1C1B19] text-[#F7F4EF] text-xs font-semibold"
+          >
+            Ganti Akun / Login Ulang
+          </button>
+        </div>
+      </main>
+    );
+  }
+
+  const ev = dashboardData?.event;
+  const stats = dashboardData?.stats || { activeGuests: 0, totalPhotos: 0, hiddenPhotos: 0 };
+  const photos = dashboardData?.photos || [];
+  const currentPkg = getPackageById(ev?.package_tier || 'trial_5');
+  const isVaultLockedNow = ev?.reveal_mode === 'locked';
+
+  const filteredPhotos = photos.filter((p) => {
+    if (statusFilter === 'visible' && p.is_hidden) return false;
+    if (statusFilter === 'hidden' && !p.is_hidden) return false;
+    if (searchQuery.trim()) {
+      const q = searchQuery.trim().toLowerCase();
+      const matchGuest = (p.guest_name || '').toLowerCase().includes(q);
+      const matchPreset = (p.preset || p.filter_used || '').toLowerCase().includes(q);
+      if (!matchGuest && !matchPreset) return false;
+    }
+    return true;
+  });
+
+  const diffPreview = calculateUpgradeDifference(
+    ev?.paid_amount || 0,
+    selectedTargetTier
+  );
+
+  const guestLinkDisplay =
+    typeof window !== 'undefined' ? `${window.location.origin}/e/${slug}` : `/e/${slug}`;
+  const qrImageSrc = `https://api.qrserver.com/v1/create-qr-code/?size=260x260&data=${encodeURIComponent(
+    guestLinkDisplay
+  )}`;
 
   return (
-    <main className="min-h-screen bg-neutral-950 text-white p-4 md:p-8">
-      <div className="max-w-5xl mx-auto space-y-6">
-        {upgradeSuccessBanner && (
-          <div className="bg-emerald-950/70 border border-emerald-500/60 rounded-2xl p-4 flex items-center justify-between gap-3 text-xs text-emerald-300">
-            <p className="font-semibold">{upgradeSuccessBanner}</p>
-            <button
-              type="button"
-              onClick={() => setUpgradeSuccessBanner(null)}
-              className="px-2.5 py-1 bg-emerald-500/20 rounded-lg text-emerald-200"
-            >
-              Tutup
-            </button>
-          </div>
-        )}
-
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-neutral-900 border border-neutral-800 rounded-2xl p-5">
-          <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs uppercase tracking-widest text-amber-400 font-semibold">
-                Dashboard Pengantin
-              </span>
-              {data && (
-                <span className="text-[11px] bg-neutral-800 text-neutral-300 px-2 py-0.5 rounded uppercase">
-                  Paket {data.event.package_tier} ({data.stats.activeGuests}/
-                  {data.event.max_guests} Tamu)
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setQrisSession(null);
-                  setCheckoutError(null);
-                  setShowUpgradeModal(true);
-                }}
-                className="text-[11px] bg-emerald-500 hover:bg-emerald-400 text-black font-bold px-2.5 py-0.5 rounded transition"
-              >
-                Upgrade Kuota Tamu
-              </button>
-            </div>
-            <h1 className="text-2xl font-bold">{data?.event.title || 'Memuat...'}</h1>
-            <div className="flex flex-wrap items-center gap-3 text-xs text-neutral-400 pt-0.5">
-              <span>{session.user.email}</span>
-              <button
-                type="button"
-                onClick={handleCopyGuestLink}
-                className="text-amber-400 hover:underline font-medium"
-              >
-                {copiedLink ? 'Link Kamera Tersalin!' : `Salin Link Tamu (/e/${slug})`}
-              </button>
-            </div>
+    <main className="min-h-screen bg-[#F7F4EF] text-[#1C1B19] pb-16">
+      {/* Top Navbar */}
+      <header className="sticky top-0 z-30 bg-[#F7F4EF]/90 backdrop-blur border-b border-[#DFD9CE]">
+        <div className="max-w-6xl mx-auto px-4 md:px-8 h-16 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <Link href="/" className="font-bold text-xl shrink-0">
+              kuma<span className="text-[#B83A2D]">.</span>
+            </Link>
+            <span className="text-[#DFD9CE]">/</span>
+            <h1 className="font-serif text-xl sm:text-2xl truncate">
+              {ev?.title || slug}
+            </h1>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void handleManualRefresh()}
-              className="px-3 py-2 text-xs bg-neutral-800 hover:bg-neutral-700 rounded-lg"
-            >
-              Refresh
-            </button>
-
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => {
-                setIsSelectMode((prev) => !prev);
-                setSelectedIds(new Set());
+                setCheckoutError(null);
+                setQrisSession(null);
+                setShowUpgradeModal(true);
               }}
-              className={`px-3.5 py-2 text-xs font-semibold rounded-lg border ${
-                isSelectMode
-                  ? 'bg-amber-500/20 text-amber-400 border-amber-500'
-                  : 'bg-neutral-800 text-white border-neutral-700 hover:bg-neutral-700'
-              }`}
+              className="px-3.5 py-2 rounded-full bg-[#B83A2D] hover:bg-[#9E2F24] text-[#F7F4EF] font-semibold text-xs transition shadow-sm"
             >
-              {isSelectMode ? 'Selesai Memilih' : 'Pilih Foto (Select)'}
+              + Tambah Pax
             </button>
-
             <button
               type="button"
-              disabled={Boolean(zipProgress) || visiblePhotos.length === 0}
-              onClick={() => downloadPhotosAsZip(visiblePhotos, 'semua-foto-HD')}
-              className="px-4 py-2 text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-black rounded-lg disabled:opacity-40"
-            >
-              {zipProgress || `Unduh Semua ZIP (${visiblePhotos.length})`}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => getSupabase().auth.signOut()}
-              className="px-3 py-2 text-xs text-neutral-400 hover:text-white"
+              onClick={handleLogout}
+              className="px-3 py-2 rounded-full bg-[#EFECE6] border border-[#DFD9CE] hover:border-[#1C1B19] text-xs font-medium transition"
             >
               Keluar
             </button>
           </div>
         </div>
+      </header>
 
-        {data && (
-          <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <p className="text-sm font-bold">Pengaturan Privasi Galeri untuk Tamu</p>
-              <p className="text-xs text-neutral-400">
-                Tentukan apakah tamu hanya bisa melihat foto jepretan mereka sendiri atau seluruh
-                album acara.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-2 bg-neutral-950 p-1 rounded-xl border border-neutral-800 shrink-0">
-              <button
-                type="button"
-                onClick={() => handleChangeGuestMode('own_only')}
-                className={`px-3 py-2 rounded-lg text-xs font-semibold transition ${
-                  data.event.guest_gallery_mode === 'own_only'
-                    ? 'bg-amber-500 text-black'
-                    : 'text-neutral-400 hover:text-white'
-                }`}
-              >
-                Hanya Foto Sendiri
-              </button>
-              <button
-                type="button"
-                onClick={() => handleChangeGuestMode('all_photos')}
-                className={`px-3 py-2 rounded-lg text-xs font-semibold transition ${
-                  data.event.guest_gallery_mode === 'all_photos'
-                    ? 'bg-emerald-500 text-black'
-                    : 'text-neutral-400 hover:text-white'
-                }`}
-              >
-                Izinkan All Photos
-              </button>
-            </div>
+      <div className="max-w-6xl mx-auto px-4 md:px-8 pt-6 space-y-6">
+        {/* Bar Tautan Kamera Tamu */}
+        <div className="bg-[#EFECE6] border border-[#DFD9CE] rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[11px] font-mono uppercase text-[#57534E]">
+              Tautan Kamera Tamu • Paket {currentPkg.name}
+            </p>
+            <p className="font-mono text-xs sm:text-sm font-semibold text-[#1C1B19] truncate mt-0.5">
+              {guestLinkDisplay}
+            </p>
           </div>
-        )}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleCopyGuestUrl}
+              className="px-4 py-2 rounded-full bg-[#1C1B19] hover:bg-[#B83A2D] text-[#F7F4EF] text-xs font-semibold transition"
+            >
+              {copiedGuestUrl ? 'Tersalin!' : 'Salin Link'}
+            </button>
+            <Link
+              href={`/e/${slug}`}
+              target="_blank"
+              className="px-4 py-2 rounded-full bg-[#F7F4EF] border border-[#DFD9CE] hover:border-[#B83A2D] text-xs font-semibold transition"
+            >
+              Buka Kamera ↗
+            </Link>
+          </div>
+        </div>
 
-        {isSelectMode && (
-          <div className="sticky top-3 z-30 bg-neutral-900/95 backdrop-blur border border-amber-500/50 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 shadow-xl">
-            <div className="flex items-center gap-3">
-              <span className="text-xs font-bold text-amber-400">
-                {selectedIds.size} foto dipilih
+        {/* 4 Kartu KPI */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="bg-[#EFECE6] border border-[#DFD9CE] rounded-2xl p-4">
+            <p className="text-[11px] font-mono text-[#57534E]">TAMU AKTIF</p>
+            <p className="font-serif text-3xl mt-1">
+              {stats.activeGuests}{' '}
+              <span className="font-sans text-sm text-[#57534E]">
+                / {(ev?.max_guests || 5) >= 999999 ? '∞' : ev?.max_guests || 5}
+              </span>
+            </p>
+          </div>
+
+          <div className="bg-[#EFECE6] border border-[#DFD9CE] rounded-2xl p-4">
+            <p className="text-[11px] font-mono text-[#57534E]">TOTAL FOTO HD</p>
+            <p className="font-serif text-3xl mt-1">{stats.totalPhotos}</p>
+            <p className="text-[11px] text-[#57534E]">{stats.hiddenPhotos} disembunyikan</p>
+          </div>
+
+          <div className="bg-[#EFECE6] border border-[#DFD9CE] rounded-2xl p-4 flex flex-col justify-between">
+            <p className="text-[11px] font-mono text-[#57534E]">KUMA VAULT</p>
+            <div className="flex items-center justify-between gap-2 mt-2">
+              <span
+                className={`text-xs font-semibold ${
+                  isVaultLockedNow ? 'text-[#B83A2D]' : 'text-[#6E7A67]'
+                }`}
+              >
+                {isVaultLockedNow ? 'Terkunci' : 'Terbuka'}
               </span>
               <button
                 type="button"
-                onClick={handleSelectAllFiltered}
-                className="text-xs underline text-neutral-300 hover:text-white"
+                onClick={handleToggleVaultLock}
+                disabled={savingSettings}
+                className="px-3 py-1 rounded-full bg-[#1C1B19] text-[#F7F4EF] text-[11px] font-semibold hover:bg-[#B83A2D] transition"
               >
-                {selectedIds.size === filteredPhotos.length ? 'Batal Pilih Semua' : 'Pilih Semua'}
+                {isVaultLockedNow ? 'Buka Vault' : 'Kunci'}
               </button>
             </div>
+          </div>
 
+          <div className="bg-[#EFECE6] border border-[#DFD9CE] rounded-2xl p-4 flex flex-col justify-between">
+            <p className="text-[11px] font-mono text-[#57534E]">ARSIP UNDUH</p>
             <button
               type="button"
-              disabled={selectedIds.size === 0 || Boolean(zipProgress)}
-              onClick={() => downloadPhotosAsZip(selectedPhotosList, 'foto-pilihan-HD')}
-              className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-black font-bold rounded-lg text-xs disabled:opacity-40"
+              onClick={handleDownloadAllZip}
+              disabled={isDownloadingZip || photos.length === 0}
+              className="mt-2 w-full py-2 px-3 rounded-full bg-[#1C1B19] hover:bg-[#B83A2D] text-[#F7F4EF] text-xs font-semibold transition disabled:opacity-40 truncate"
             >
-              {zipProgress || `Unduh ${selectedIds.size} Foto Terpilih (.ZIP)`}
+              {zipProgress || 'Unduh Semua (.ZIP)'}
             </button>
           </div>
-        )}
-
-        <div className="flex gap-2 border-b border-neutral-800 pb-3">
-          {[
-            { key: 'all', label: `Semua (${data?.stats.totalPhotos || 0})` },
-            { key: 'visible', label: `Tampil (${visiblePhotos.length})` },
-            { key: 'hidden', label: `Disembunyikan (${data?.stats.hiddenPhotos || 0})` },
-          ].map((tab) => (
-            <button
-              key={tab.key}
-              type="button"
-              onClick={() => setFilterTab(tab.key as 'all' | 'visible' | 'hidden')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium ${
-                filterTab === tab.key
-                  ? 'bg-amber-500 text-black'
-                  : 'bg-neutral-900 text-neutral-400 hover:text-white'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
         </div>
 
-        {fetchError && <p className="text-sm text-red-400">{fetchError}</p>}
-        {isLoadingData ? (
-          <p className="text-sm text-neutral-400 py-12 text-center">Memuat galeri...</p>
-        ) : filteredPhotos.length === 0 ? (
-          <div className="text-center py-14 bg-neutral-900/40 border border-neutral-800 rounded-2xl">
-            <p className="text-sm text-neutral-400">Belum ada foto pada kategori ini.</p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-            {filteredPhotos.map((photo, index) => {
-              const isSelected = selectedIds.has(photo.id);
-              return (
-                <div
-                  key={photo.id}
-                  className={`relative bg-neutral-900 border rounded-xl overflow-hidden flex flex-col transition ${
-                    isSelected
-                      ? 'border-amber-400 ring-2 ring-amber-400'
-                      : photo.is_hidden
-                      ? 'border-red-500/50 opacity-60'
-                      : 'border-neutral-800'
-                  }`}
-                >
-                  <div
-                    onClick={() => {
-                      if (isSelectMode) toggleSelectPhoto(photo.id);
-                      else setLightboxIndex(index);
-                    }}
-                    className="aspect-3/4 bg-black relative cursor-pointer group"
+        {/* 3 Tab Navigasi */}
+        <div className="flex flex-wrap items-center gap-2 border-b border-[#DFD9CE] pb-3">
+          {[
+            { id: 'gallery', label: '1. Galeri & Moderasi' },
+            { id: 'settings', label: '2. Pengaturan Acara & Reveal' },
+            { id: 'tablecard', label: '3. Kartu Meja QR A6' },
+          ].map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setActiveTab(t.id as typeof activeTab)}
+              className={`px-4 py-2 rounded-full text-xs font-semibold transition ${
+                activeTab === t.id
+                  ? 'bg-[#1C1B19] text-[#F7F4EF]'
+                  : 'bg-[#EFECE6] text-[#57534E] hover:text-[#1C1B19]'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={refreshDashboard}
+            className="ml-auto px-3 py-1.5 rounded-full bg-[#EFECE6] border border-[#DFD9CE] text-xs font-medium hover:border-[#1C1B19]"
+          >
+            {loadingData ? 'Memuat...' : 'Refresh Data'}
+          </button>
+        </div>
+
+        {/* TAB 1: GALERI & MODERASI */}
+        {activeTab === 'gallery' && (
+          <div className="space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-1.5">
+                {[
+                  { id: 'all', label: `Semua (${photos.length})` },
+                  {
+                    id: 'visible',
+                    label: `Tampil (${photos.filter((p) => !p.is_hidden).length})`,
+                  },
+                  { id: 'hidden', label: `Disembunyikan (${stats.hiddenPhotos})` },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setStatusFilter(f.id as typeof statusFilter)}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition ${
+                      statusFilter === f.id
+                        ? 'bg-[#B83A2D] text-[#F7F4EF]'
+                        : 'bg-[#EFECE6] text-[#57534E]'
+                    }`}
                   >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={photo.previewUrl}
-                      alt="Momen tamu"
-                      loading="lazy"
-                      className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform"
-                    />
+                    {f.label}
+                  </button>
+                ))}
+              </div>
 
-                    {isSelectMode ? (
-                      <div className="absolute top-2.5 right-2.5">
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onChange={() => {}}
-                          className="w-5 h-5 accent-amber-500 rounded cursor-pointer"
-                        />
-                      </div>
-                    ) : (
-                      <div className="absolute inset-0 bg-black/0 group-hover:bg-black/25 transition flex items-center justify-center">
-                        <span className="opacity-0 group-hover:opacity-100 bg-black/75 text-white text-[11px] px-2.5 py-1 rounded-full transition">
-                          Perbesar HD
+              <input
+                type="text"
+                placeholder="Cari nama tamu atau preset..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="px-4 py-2 rounded-full bg-[#EFECE6] border border-[#DFD9CE] focus:border-[#B83A2D] text-xs outline-none w-full sm:w-64"
+              />
+            </div>
+
+            {filteredPhotos.length === 0 ? (
+              <div className="bg-[#EFECE6] border border-[#DFD9CE] rounded-3xl p-10 text-center space-y-1">
+                <p className="font-serif text-2xl">Belum ada foto yang cocok</p>
+                <p className="text-xs text-[#57534E]">
+                  Bagikan link kamera tamu atau ubah filter pencarian.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+                {filteredPhotos.map((photo) => (
+                  <div
+                    key={photo.id}
+                    className={`bg-[#EFECE6] border rounded-2xl overflow-hidden flex flex-col ${
+                      photo.is_hidden
+                        ? 'border-[#B83A2D]/40 opacity-75'
+                        : 'border-[#DFD9CE]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setLightboxPhoto(photo)}
+                      className="aspect-[3/4] bg-[#1C1B19] relative group text-left w-full"
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={photo.previewUrl}
+                        alt={`Foto oleh ${photo.guest_name}`}
+                        loading="lazy"
+                        className="w-full h-full object-cover group-hover:scale-[1.02] transition"
+                      />
+                      {photo.is_hidden && (
+                        <span className="absolute top-2 left-2 px-2 py-0.5 rounded bg-[#B83A2D] text-[#F7F4EF] text-[10px] font-bold">
+                          Tersembunyi
                         </span>
-                      </div>
-                    )}
-
-                    {photo.is_hidden && (
-                      <span className="absolute top-2 left-2 bg-red-600 text-white text-[10px] font-semibold px-2 py-0.5 rounded">
-                        Disembunyikan
+                      )}
+                      <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded-full bg-black/65 text-[#F7F4EF] text-[10px]">
+                        {photo.guest_name}
                       </span>
-                    )}
-                  </div>
+                    </button>
 
-                  {!isSelectMode && (
-                    <div className="p-2.5 flex items-center justify-between gap-2 bg-neutral-900">
-                      <a
-                        href={photo.downloadUrl}
-                        download
-                        className="flex-1 text-center py-1.5 text-xs font-medium bg-neutral-800 hover:bg-neutral-700 rounded-lg"
-                      >
-                        Unduh HD
-                      </a>
+                    <div className="p-2.5 flex items-center justify-between gap-2 text-xs">
                       <button
                         type="button"
-                        disabled={updatingId === photo.id}
-                        onClick={() => handleToggleHidePhoto(photo)}
-                        className={`px-2.5 py-1.5 text-xs font-medium rounded-lg ${
-                          photo.is_hidden
-                            ? 'bg-emerald-600/20 text-emerald-400'
-                            : 'bg-red-600/20 text-red-400'
-                        }`}
+                        onClick={() => handleTogglePhotoHidden(photo)}
+                        disabled={togglingPhotoId === photo.id}
+                        className="flex-1 py-1.5 px-2.5 rounded-full bg-[#F7F4EF] border border-[#DFD9CE] hover:border-[#1C1B19] font-semibold text-[11px] transition"
                       >
                         {photo.is_hidden ? 'Tampilkan' : 'Sembunyikan'}
                       </button>
+                      <a
+                        href={photo.downloadUrl}
+                        download
+                        className="py-1.5 px-3 rounded-full bg-[#1C1B19] hover:bg-[#B83A2D] text-[#F7F4EF] font-semibold text-[11px] transition"
+                      >
+                        HD
+                      </a>
                     </div>
-                  )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 2: PENGATURAN ACARA & REVEAL */}
+        {activeTab === 'settings' && (
+          <form
+            onSubmit={handleSaveSettings}
+            className="max-w-2xl bg-[#EFECE6] border border-[#DFD9CE] rounded-3xl p-6 sm:p-8 space-y-5"
+          >
+            <div>
+              <h2 className="font-serif text-3xl">Pengaturan Acara & Kuma Vault</h2>
+              <p className="text-xs text-[#57534E] mt-1">
+                Atur jadwal buka album tamu, privasi galeri, serta penguncian filter.
+              </p>
+            </div>
+
+            {settingsSavedMsg && (
+              <p className="text-xs text-[#6E7A67] bg-[#6E7A67]/15 border border-[#6E7A67]/30 p-3 rounded-xl font-semibold">
+                {settingsSavedMsg}
+              </p>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1">
+                <label className="text-xs font-semibold">Judul Acara</label>
+                <input
+                  type="text"
+                  required
+                  value={titleInput}
+                  onChange={(e) => setTitleInput(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7F4EF] border border-[#DFD9CE] text-xs outline-none"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-semibold">Tanggal Acara</label>
+                <input
+                  type="date"
+                  required
+                  value={eventDateInput}
+                  onChange={(e) => setEventDateInput(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7F4EF] border border-[#DFD9CE] text-xs outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1">
+                <label className="text-xs font-semibold">Kategori Acara</label>
+                <select
+                  value={eventCategoryInput}
+                  onChange={(e) => setEventCategoryInput(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7F4EF] border border-[#DFD9CE] text-xs outline-none"
+                >
+                  <option value="wedding">Pernikahan & Resepsi</option>
+                  <option value="engagement">Lamaran & Sangjit</option>
+                  <option value="birthday">Ulang Tahun & Sweet 17</option>
+                  <option value="corporate">Gathering & Launching</option>
+                  <option value="family">Syukuran & Reuni</option>
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-semibold">Privasi Galeri Tamu</label>
+                <select
+                  value={galleryModeInput}
+                  onChange={(e) =>
+                    setGalleryModeInput(e.target.value as 'own_only' | 'all_photos')
+                  }
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7F4EF] border border-[#DFD9CE] text-xs outline-none"
+                >
+                  <option value="own_only">Own Only (Hanya foto sendiri)</option>
+                  <option value="all_photos">All Photos (Galeri bersama semua tamu)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1">
+                <label className="text-xs font-semibold">Mode Reveal Kuma Vault</label>
+                <select
+                  value={revealModeInput}
+                  onChange={(e) =>
+                    setRevealModeInput(e.target.value as 'live' | 'locked' | 'scheduled')
+                  }
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7F4EF] border border-[#DFD9CE] text-xs outline-none"
+                >
+                  <option value="live">Langsung Tampil (Live)</option>
+                  <option value="scheduled">Terjadwal (Buka Serentak)</option>
+                  <option value="locked">Terkunci Manual</option>
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-semibold">
+                  Waktu Buka Terjadwal (Opsional)
+                </label>
+                <input
+                  type="datetime-local"
+                  value={revealAtInput}
+                  onChange={(e) => setRevealAtInput(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7F4EF] border border-[#DFD9CE] text-xs outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1">
+                <label className="text-xs font-semibold">Kunci Preset Film Utama</label>
+                <select
+                  value={lockedPresetInput}
+                  onChange={(e) => setLockedPresetInput(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7F4EF] border border-[#DFD9CE] text-xs outline-none"
+                >
+                  <option value="">Bebas Pilih (4 Preset Aktif)</option>
+                  <option value="ginger">Kunci: Kuma Ginger 400</option>
+                  <option value="salatiga">Kunci: Salatiga 200</option>
+                  <option value="kopeng">Kunci: Kopeng Mono</option>
+                  <option value="digicam">Kunci: Digicam 04</option>
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-semibold">Tema Bingkai Foto</label>
+                <select
+                  value={frameThemeInput}
+                  onChange={(e) =>
+                    setFrameThemeInput(
+                      e.target.value as 'paper' | 'terracotta' | 'strip35'
+                    )
+                  }
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7F4EF] border border-[#DFD9CE] text-xs outline-none"
+                >
+                  <option value="paper">Klasik Paper (#F7F4EF)</option>
+                  <option value="terracotta">Terakota Hangat</option>
+                  <option value="strip35">35mm Film Strip</option>
+                </select>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingSettings}
+              className="px-6 py-3 rounded-full bg-[#B83A2D] hover:bg-[#9E2F24] text-[#F7F4EF] font-semibold text-xs transition"
+            >
+              {savingSettings ? 'Menyimpan...' : 'Simpan Pengaturan'}
+            </button>
+          </form>
+        )}
+
+        {/* TAB 3: KARTU MEJA QR A6 */}
+        {activeTab === 'tablecard' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+            <form
+              onSubmit={handleSaveTableCard}
+              className="lg:col-span-6 bg-[#EFECE6] border border-[#DFD9CE] rounded-3xl p-6 sm:p-8 space-y-4"
+            >
+              <h2 className="font-serif text-3xl">Kartu Meja QR (Ukuran A6)</h2>
+              <p className="text-xs text-[#57534E]">
+                Sesuaikan teks pada kartu meja sebelum dicetak dan diletakkan di meja tamu.
+              </p>
+
+              {tableCardSavedMsg && (
+                <p className="text-xs text-[#6E7A67] bg-[#6E7A67]/15 p-3 rounded-xl font-semibold">
+                  {tableCardSavedMsg}
+                </p>
+              )}
+
+              <div className="space-y-1">
+                <label className="text-xs font-semibold">Label Meja</label>
+                <input
+                  type="text"
+                  value={tableLabelInput}
+                  onChange={(e) => setTableLabelInput(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7F4EF] border border-[#DFD9CE] text-xs outline-none"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-semibold">Pesan Sambutan Tamu</label>
+                <textarea
+                  rows={3}
+                  value={tableMessageInput}
+                  onChange={(e) => setTableMessageInput(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7F4EF] border border-[#DFD9CE] text-xs outline-none"
+                />
+              </div>
+
+              <div className="flex flex-wrap gap-2 pt-2">
+                <button
+                  type="submit"
+                  disabled={savingTableCard}
+                  className="px-5 py-2.5 rounded-full bg-[#1C1B19] hover:bg-[#B83A2D] text-[#F7F4EF] text-xs font-semibold transition"
+                >
+                  {savingTableCard ? 'Menyimpan...' : 'Simpan Teks Kartu'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-5 py-2.5 rounded-full bg-[#B83A2D] hover:bg-[#9E2F24] text-[#F7F4EF] text-xs font-semibold transition"
+                >
+                  Cetak Kartu (Print)
+                </button>
+              </div>
+            </form>
+
+            {/* Pratinjau Kartu A6 */}
+            <div className="lg:col-span-6 flex justify-center">
+              <div className="w-[300px] aspect-[105/148] bg-[#F7F4EF] border-2 border-[#1C1B19] rounded-2xl p-6 flex flex-col justify-between text-center shadow-xl">
+                <div className="space-y-1">
+                  <span className="font-mono text-[10px] tracking-widest uppercase px-2.5 py-1 rounded-full bg-[#EFECE6] text-[#B83A2D] font-semibold">
+                    {tableLabelInput || 'MEJA TAMU'}
+                  </span>
+                  <h3 className="font-serif text-2xl pt-2 text-[#1C1B19]">
+                    {ev?.title || slug}
+                  </h3>
                 </div>
-              );
-            })}
+
+                <div className="my-auto flex flex-col items-center gap-2">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={qrImageSrc}
+                    alt="QR Code Kamera Tamu"
+                    className="w-36 h-36 rounded-xl border border-[#DFD9CE] bg-white p-1.5"
+                  />
+                  <span className="font-mono text-[10px] text-[#57534E]">
+                    /e/{slug}
+                  </span>
+                </div>
+
+                <div className="space-y-1">
+                  <p className="text-[11px] text-[#57534E] leading-snug">
+                    {tableMessageInput}
+                  </p>
+                  <p className="font-bold text-sm pt-1">
+                    kuma<span className="text-[#B83A2D]">.</span>
+                  </p>
+                </div>
+              </div>
+            </div>
           </div>
         )}
       </div>
 
-      {showUpgradeModal && (
+      {/* Lightbox Foto HD */}
+      {lightboxPhoto && (
         <div
-          onClick={() => setShowUpgradeModal(false)}
-          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+          onClick={() => setLightboxPhoto(null)}
+          className="fixed inset-0 z-50 bg-[#1C1B19]/95 flex flex-col justify-between p-4 text-[#F7F4EF]"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl bg-neutral-900 border border-neutral-800 rounded-2xl p-6 space-y-5 shadow-2xl my-auto"
+            className="max-w-3xl w-full mx-auto flex items-center justify-between text-xs"
           >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <span className="text-xs uppercase tracking-wider text-amber-400 font-bold">
-                  Upgrade Kapasitas Acara
-                </span>
-                <h2 className="text-xl font-bold mt-0.5">
-                  {qrisSession ? 'Scan QRIS untuk Menyelesaikan Pembayaran' : 'Pilih Paket Acara'}
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowUpgradeModal(false)}
-                className="px-3 py-1.5 bg-neutral-800 hover:bg-neutral-700 rounded-lg text-xs font-semibold"
-              >
-                Tutup
-              </button>
-            </div>
+            <span className="font-mono">
+              Oleh: <strong>{lightboxPhoto.guest_name}</strong> • Preset:{' '}
+              {lightboxPhoto.preset}
+            </span>
+            <button
+              type="button"
+              onClick={() => setLightboxPhoto(null)}
+              className="px-3.5 py-1.5 rounded-full bg-[#2B2926] font-semibold"
+            >
+              Tutup
+            </button>
+          </div>
 
-            {checkoutError && (
-              <p className="text-xs text-red-400 bg-red-950/50 border border-red-800 p-3 rounded-xl">
-                {checkoutError}
-              </p>
-            )}
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex-1 flex items-center justify-center my-3 min-h-0"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={lightboxPhoto.originalUrl}
+              alt="Foto Resolusi Penuh"
+              className="max-h-[75vh] max-w-full object-contain rounded-xl"
+            />
+          </div>
 
-            {qrisSession ? (
-              <div className="bg-neutral-950 border border-neutral-800 rounded-2xl p-6 text-center space-y-4">
-                <div>
-                  <p className="text-xs text-neutral-400">{qrisSession.packageName}</p>
-                  <p className="text-2xl font-extrabold text-amber-400 mt-0.5">
-                    Rp {qrisSession.amount.toLocaleString('id-ID')}
-                  </p>
-                  <p className="text-[11px] font-mono text-neutral-500 mt-1">
-                    Order ID: {qrisSession.orderId}
-                  </p>
-                </div>
-
-                {qrisSession.qrImageUrl ? (
-                  <div className="bg-white p-3 rounded-2xl inline-block mx-auto shadow-lg">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={qrisSession.qrImageUrl}
-                      alt="QRIS Pembayaran"
-                      className="w-56 h-56 object-contain"
-                    />
-                  </div>
-                ) : (
-                  <p className="text-xs text-amber-400">
-                    QRIS berhasil dibuat, namun URL gambar tidak tersedia dari Midtrans.
-                  </p>
-                )}
-
-                <p className="text-xs text-neutral-300 max-w-md mx-auto leading-relaxed">
-                  Scan kode QRIS di atas menggunakan aplikasi <strong>BCA, Mandiri, BNI, BRI, GoPay, OVO, DANA, atau ShopeePay</strong>. Kuota acara akan aktif otomatis setelah pembayaran berhasil.
-                </p>
-
-                <div className="flex items-center justify-center gap-3 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setQrisSession(null)}
-                    className="px-4 py-2 bg-neutral-800 hover:bg-neutral-700 rounded-xl text-xs font-semibold"
-                  >
-                    Ganti Paket
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleManualRefresh()}
-                    className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-black rounded-xl text-xs font-bold"
-                  >
-                    Cek Status Pembayaran
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {UPGRADE_PACKAGES.map((pkg) => {
-                  const isCurrent = data?.event.package_tier === pkg.tier;
-                  return (
-                    <div
-                      key={pkg.tier}
-                      className="bg-neutral-950 border border-neutral-800 rounded-xl p-4 flex flex-col justify-between space-y-4"
-                    >
-                      <div className="space-y-2">
-                        <p className="text-xs font-bold uppercase text-amber-400">
-                          {pkg.name}
-                        </p>
-                        <p className="text-xl font-extrabold text-white">{pkg.priceLabel}</p>
-                        <div className="space-y-1 pt-2 border-t border-neutral-800 text-xs text-neutral-300">
-                          <p className="font-semibold text-white">{pkg.guestsLabel}</p>
-                          <p>{pkg.shotsLabel}</p>
-                          <p className="text-neutral-400">{pkg.durationLabel}</p>
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        disabled={Boolean(creatingCheckoutTier)}
-                        onClick={() => void handleStartQrisUpgrade(pkg.tier)}
-                        className="w-full py-2.5 bg-amber-500 hover:bg-amber-400 text-black font-bold rounded-lg text-xs transition disabled:opacity-40"
-                      >
-                        {creatingCheckoutTier === pkg.tier
-                          ? 'Membuat QRIS...'
-                          : isCurrent
-                          ? 'Perpanjang Paket Ini'
-                          : 'Bayar via QRIS'}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-xs w-full mx-auto pb-2"
+          >
+            <a
+              href={lightboxPhoto.downloadUrl}
+              download
+              className="block w-full text-center py-3 rounded-full bg-[#B83A2D] hover:bg-[#9E2F24] text-[#F7F4EF] font-semibold text-xs"
+            >
+              Unduh Foto Original HD
+            </a>
           </div>
         </div>
       )}
 
-      {lightboxIndex !== null && filteredPhotos[lightboxIndex] && (
+      {/* Modal Tambah Pax (Bayar Selisih 8 Jenjang Midtrans QRIS) */}
+      {showUpgradeModal && (
         <div
-          onClick={() => setLightboxIndex(null)}
-          className="fixed inset-0 z-50 bg-black/95 backdrop-blur-sm flex flex-col justify-between p-4 md:p-6"
+          onClick={() => setShowUpgradeModal(false)}
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="max-w-4xl w-full mx-auto flex items-center justify-between text-xs text-neutral-300"
+            className="w-full max-w-md bg-[#F7F4EF] text-[#1C1B19] border border-[#DFD9CE] rounded-3xl p-6 sm:p-7 space-y-5 shadow-2xl"
           >
-            <div>
-              <span className="font-mono font-bold text-amber-400">
-                Foto {lightboxIndex + 1} / {filteredPhotos.length}
-              </span>
-              <span className="mx-2 text-neutral-600">•</span>
-              <span>
-                {new Date(filteredPhotos[lightboxIndex].created_at).toLocaleString('id-ID')}
-              </span>
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <span className="font-mono text-[10px] uppercase text-[#B83A2D] font-bold">
+                  BAYAR SELISIH • MIDTRANS QRIS
+                </span>
+                <h2 className="font-serif text-3xl mt-0.5">Tambah Kapasitas Tamu</h2>
+                <p className="text-xs text-[#57534E]">
+                  Paket aktif: <strong>{currentPkg.name}</strong> (Terbayar:{' '}
+                  {formatRupiah(ev?.paid_amount || 0)})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowUpgradeModal(false)}
+                className="px-2.5 py-1 rounded-full bg-[#EFECE6] text-xs font-semibold"
+              >
+                ✕
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setLightboxIndex(null)}
-              className="px-3 py-1.5 bg-neutral-800 hover:bg-neutral-700 text-white rounded-lg font-semibold"
-            >
-              Tutup (ESC)
-            </button>
-          </div>
 
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="relative flex-1 flex items-center justify-center my-4 min-h-0"
-          >
-            {lightboxIndex > 0 && (
-              <button
-                type="button"
-                onClick={() => setLightboxIndex(lightboxIndex - 1)}
-                aria-label="Foto Sebelumnya"
-                className="absolute left-2 md:left-6 z-10 w-10 h-10 rounded-full bg-neutral-900/90 border border-neutral-700 hover:bg-neutral-800 text-white flex items-center justify-center text-lg"
-              >
-                ‹
-              </button>
+            {qrisSession ? (
+              <div className="space-y-4 text-center">
+                <div className="bg-[#EFECE6] border border-[#DFD9CE] rounded-2xl p-4 space-y-2">
+                  <p className="font-mono text-[11px] text-[#57534E]">
+                    Order ID: {qrisSession.orderId}
+                  </p>
+                  <p className="font-serif text-3xl text-[#1C1B19]">
+                    {formatRupiah(qrisSession.amount)}
+                  </p>
+                  <p className="text-xs text-[#57534E]">
+                    Upgrade ke <strong>{qrisSession.packageName}</strong>
+                  </p>
+                </div>
+
+                {qrisSession.qrImageUrl ? (
+                  <div className="flex justify-center">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={qrisSession.qrImageUrl}
+                      alt="Kode QRIS Midtrans"
+                      className="w-52 h-52 rounded-2xl border border-[#DFD9CE] bg-white p-2"
+                    />
+                  </div>
+                ) : (
+                  <p className="text-xs text-[#57534E] bg-[#EFECE6] p-3 rounded-xl">
+                    Kode QRIS telah dibuat. Selesaikan pembayaran di aplikasi e-wallet/m-banking
+                    lalu klik Refresh Data.
+                  </p>
+                )}
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setQrisSession(null)}
+                    className="flex-1 py-2.5 rounded-full bg-[#EFECE6] border border-[#DFD9CE] text-xs font-semibold"
+                  >
+                    Ubah Paket
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowUpgradeModal(false);
+                      void refreshDashboard();
+                    }}
+                    className="flex-1 py-2.5 rounded-full bg-[#6E7A67] text-[#F7F4EF] text-xs font-semibold"
+                  >
+                    Selesai & Cek Kuota
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {checkoutError && (
+                  <p className="text-xs text-[#B83A2D] bg-[#B83A2D]/10 border border-[#B83A2D]/30 p-3 rounded-xl">
+                    {checkoutError}
+                  </p>
+                )}
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold">Pilih Kapasitas Tujuan</label>
+                  <select
+                    value={selectedTargetTier}
+                    onChange={(e) =>
+                      setSelectedTargetTier(e.target.value as PackageTierId)
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#EFECE6] border border-[#DFD9CE] text-xs font-medium outline-none"
+                  >
+                    {KUMA_PACKAGES.filter((p) => p.price > 0).map((pkg) => {
+                      const disabled = pkg.maxGuests <= (ev?.max_guests || 5);
+                      return (
+                        <option key={pkg.id} value={pkg.id} disabled={disabled}>
+                          {pkg.name} — {formatRupiah(pkg.price)} (24 EXP/tamu)
+                          {disabled ? ' [Sudah tercapai]' : ''}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                {/* Kalkulator Selisih */}
+                <div className="bg-[#EFECE6] border border-[#DFD9CE] rounded-2xl p-4 space-y-2 text-xs">
+                  <div className="flex justify-between text-[#57534E]">
+                    <span>Harga paket tujuan:</span>
+                    <span className="font-mono">
+                      {formatRupiah(diffPreview.targetPackage.price)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-[#57534E]">
+                    <span>Sudah dibayar sebelumnya:</span>
+                    <span className="font-mono text-[#6E7A67]">
+                      - {formatRupiah(diffPreview.alreadyPaid)}
+                    </span>
+                  </div>
+                  <div className="border-t border-[#DFD9CE] pt-2 flex justify-between items-center">
+                    <span className="font-semibold text-[#1C1B19]">
+                      Selisih yang dibayar:
+                    </span>
+                    <span className="font-serif text-2xl text-[#B83A2D]">
+                      {formatRupiah(diffPreview.amountToPay)}
+                    </span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleStartQrisUpgrade}
+                  disabled={isCreatingQris || diffPreview.amountToPay <= 0}
+                  className="w-full py-3.5 rounded-full bg-[#B83A2D] hover:bg-[#9E2F24] text-[#F7F4EF] font-semibold text-xs transition disabled:opacity-40"
+                >
+                  {isCreatingQris
+                    ? 'Membuat Kode QRIS...'
+                    : `Bayar Selisih ${formatRupiah(diffPreview.amountToPay)} via QRIS`}
+                </button>
+              </div>
             )}
-
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={filteredPhotos[lightboxIndex].originalUrl}
-              alt="Foto Resolusi Penuh"
-              className="max-h-[75vh] max-w-full object-contain rounded-lg shadow-2xl"
-            />
-
-            {lightboxIndex < filteredPhotos.length - 1 && (
-              <button
-                type="button"
-                onClick={() => setLightboxIndex(lightboxIndex + 1)}
-                aria-label="Foto Berikutnya"
-                className="absolute right-2 md:right-6 z-10 w-10 h-10 rounded-full bg-neutral-900/90 border border-neutral-700 hover:bg-neutral-800 text-white flex items-center justify-center text-lg"
-              >
-                ›
-              </button>
-            )}
-          </div>
-
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="max-w-md w-full mx-auto flex items-center justify-center gap-3 pb-2"
-          >
-            <a
-              href={filteredPhotos[lightboxIndex].downloadUrl}
-              download
-              className="flex-1 text-center py-3 px-4 bg-amber-500 hover:bg-amber-400 text-black font-bold rounded-xl text-sm shadow-lg"
-            >
-              Unduh Kualitas Asli (Original HD)
-            </a>
-
-            <button
-              type="button"
-              disabled={updatingId === filteredPhotos[lightboxIndex].id}
-              onClick={() => handleToggleHidePhoto(filteredPhotos[lightboxIndex])}
-              className={`py-3 px-4 rounded-xl text-xs font-semibold border ${
-                filteredPhotos[lightboxIndex].is_hidden
-                  ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
-                  : 'bg-neutral-900 text-red-400 border-neutral-800 hover:bg-neutral-800'
-              }`}
-            >
-              {filteredPhotos[lightboxIndex].is_hidden ? 'Tampilkan' : 'Sembunyikan'}
-            </button>
           </div>
         </div>
       )}
@@ -950,16 +1310,16 @@ function HostGalleryDashboardContent() {
   );
 }
 
-export default function HostGalleryDashboardPage() {
+export default function HostDashboardPage() {
   return (
     <Suspense
       fallback={
-        <main className="min-h-screen bg-neutral-950 text-white flex items-center justify-center">
-          <p className="text-sm text-neutral-400">Memuat dashboard pengantin...</p>
+        <main className="min-h-screen bg-[#F7F4EF] text-[#1C1B19] flex items-center justify-center">
+          <p className="text-xs font-mono text-[#57534E]">Memuat dashboard...</p>
         </main>
       }
     >
-      <HostGalleryDashboardContent />
+      <HostDashboardContent />
     </Suspense>
   );
 }

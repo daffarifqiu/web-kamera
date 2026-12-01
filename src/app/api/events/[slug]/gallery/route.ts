@@ -1,12 +1,16 @@
-// Lokasi: src/app/api/events/[slug]/gallery/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 function getSupabaseAdmin() {
-  const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim().replace(/^["']+|["']+$/g, '').replace(/\/+$/, '');
-  const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim().replace(/^["']+|["']+$/g, '');
+  const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || '')
+    .trim()
+    .replace(/^["']+|["']+$/g, '')
+    .replace(/\/+$/, '');
+  const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || '')
+    .trim()
+    .replace(/^["']+|["']+$/g, '');
   return createClient(url, key);
 }
 
@@ -24,6 +28,7 @@ export async function POST(
   { params }: { params: Promise<{ slug: string }> }
 ) {
   try {
+    const supabaseAdmin = getSupabaseAdmin();
     const { slug } = await params;
     const { sessionToken } = await req.json();
 
@@ -31,10 +36,11 @@ export async function POST(
       return NextResponse.json({ error: 'INVALID_REQUEST' }, { status: 400 });
     }
 
-    // 1. Cek data acara & status aktif
-    const { data: event, error: eventError } = await getSupabaseAdmin()
+    const { data: event, error: eventError } = await supabaseAdmin
       .from('events')
-      .select('id, slug, title, guest_gallery_mode, expires_at')
+      .select(
+        'id, slug, title, guest_gallery_mode, reveal_mode, reveal_at, frame_theme, expires_at'
+      )
       .eq('slug', slug)
       .single();
 
@@ -46,8 +52,7 @@ export async function POST(
       return NextResponse.json({ error: 'EVENT_EXPIRED' }, { status: 410 });
     }
 
-    // 2. Validasi sesi perangkat tamu
-    const { data: guestSession, error: sessionError } = await getSupabaseAdmin()
+    const { data: guestSession, error: sessionError } = await supabaseAdmin
       .from('guest_sessions')
       .select('id')
       .eq('event_id', event.id)
@@ -58,10 +63,38 @@ export async function POST(
       return NextResponse.json({ error: 'SESSION_NOT_FOUND' }, { status: 403 });
     }
 
-    // 3. Terapkan penyaringan privasi: hanya foto sendiri vs semua foto acara
-    let photoQuery = getSupabaseAdmin()
+    const isVaultLocked =
+      event.reveal_mode === 'locked' ||
+      (event.reveal_mode === 'scheduled' &&
+        Boolean(event.reveal_at) &&
+        new Date() < new Date(event.reveal_at));
+
+    // Jika Kuma Vault masih terkunci, jangan kirim URL foto dulu
+    if (isVaultLocked) {
+      const { count: myShotCount } = await supabaseAdmin
+        .from('photos')
+        .select('id', { count: 'exact', head: true })
+        .eq('event_id', event.id)
+        .eq('guest_session_id', guestSession.id)
+        .eq('is_hidden', false);
+
+      return NextResponse.json({
+        ok: true,
+        isVaultLocked: true,
+        revealMode: event.reveal_mode,
+        revealAt: event.reveal_at || null,
+        frameTheme: event.frame_theme || 'paper',
+        mode: event.guest_gallery_mode,
+        myPhotoCount: myShotCount || 0,
+        photos: [],
+      });
+    }
+
+    let photoQuery = supabaseAdmin
       .from('photos')
-      .select('id, r2_object_key, r2_preview_key, filter_used, created_at, guest_session_id')
+      .select(
+        'id, r2_object_key, r2_preview_key, filter_used, preset, guest_name, created_at, guest_session_id'
+      )
       .eq('event_id', event.id)
       .eq('is_hidden', false)
       .order('created_at', { ascending: false });
@@ -76,7 +109,6 @@ export async function POST(
       return NextResponse.json({ error: 'FAILED_FETCH_PHOTOS' }, { status: 500 });
     }
 
-    // 4. Buat Pre-signed URL untuk Preview Grid, Lightbox HD, dan Download HD
     const items = await Promise.all(
       (photos || []).map(async (photo, idx) => {
         const previewKey = photo.r2_preview_key || photo.r2_object_key;
@@ -95,7 +127,7 @@ export async function POST(
         const downloadCmd = new GetObjectCommand({
           Bucket: process.env.R2_BUCKET_NAME!,
           Key: photo.r2_object_key,
-          ResponseContentDisposition: `attachment; filename="${slug}-HD-${fileNum}.jpg"`,
+          ResponseContentDisposition: `attachment; filename="kuma-${slug}-HD-${fileNum}.jpg"`,
         });
 
         const [previewUrl, originalUrl, downloadUrl] = await Promise.all([
@@ -107,6 +139,8 @@ export async function POST(
         return {
           id: photo.id,
           isMine: photo.guest_session_id === guestSession.id,
+          guestName: photo.guest_name || 'Tamu',
+          preset: photo.preset || photo.filter_used || 'ginger',
           createdAt: photo.created_at,
           previewUrl,
           originalUrl,
@@ -117,6 +151,10 @@ export async function POST(
 
     return NextResponse.json({
       ok: true,
+      isVaultLocked: false,
+      revealMode: event.reveal_mode || 'live',
+      revealAt: event.reveal_at || null,
+      frameTheme: event.frame_theme || 'paper',
       mode: event.guest_gallery_mode,
       photos: items,
     });

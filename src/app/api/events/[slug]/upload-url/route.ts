@@ -1,12 +1,16 @@
-// Lokasi: src/app/api/events/[slug]/upload-url/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 function getSupabaseAdmin() {
-  const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim().replace(/^["']+|["']+$/g, '').replace(/\/+$/, '');
-  const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim().replace(/^["']+|["']+$/g, '');
+  const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || '')
+    .trim()
+    .replace(/^["']+|["']+$/g, '')
+    .replace(/\/+$/, '');
+  const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || '')
+    .trim()
+    .replace(/^["']+|["']+$/g, '');
   return createClient(url, key);
 }
 
@@ -24,8 +28,9 @@ export async function POST(
   { params }: { params: Promise<{ slug: string }> }
 ) {
   try {
+    const supabaseAdmin = getSupabaseAdmin();
     const { slug } = await params;
-    const { eventId, sessionToken, photoId, filterUsed } = await req.json();
+    const { eventId, sessionToken, photoId, filterUsed, guestName } = await req.json();
 
     if (!slug || !eventId || !sessionToken || !photoId) {
       return NextResponse.json(
@@ -34,12 +39,19 @@ export async function POST(
       );
     }
 
+    const activePreset =
+      typeof filterUsed === 'string' && filterUsed.trim() ? filterUsed.trim() : 'ginger';
+    const cleanGuestName =
+      typeof guestName === 'string' && guestName.trim()
+        ? guestName.trim().slice(0, 40)
+        : null;
+
     // 1. Klaim slot jepretan secara atomik di PostgreSQL
-    const { data, error } = await getSupabaseAdmin().rpc('claim_shot_slot', {
+    const { data, error } = await supabaseAdmin.rpc('claim_shot_slot', {
       p_event_id: eventId,
       p_session_token: sessionToken,
       p_photo_id: photoId,
-      p_filter_used: filterUsed || 'classic-film',
+      p_filter_used: activePreset,
     });
 
     if (error || !data?.ok) {
@@ -49,7 +61,24 @@ export async function POST(
       );
     }
 
-    // 2. Buat 2 Pre-signed PUT URL (Original HD & Preview Thumbnail)
+    // 2. Simpan metadata nama tamu & preset kuma. ke baris foto
+    await supabaseAdmin
+      .from('photos')
+      .update({
+        preset: activePreset,
+        ...(cleanGuestName ? { guest_name: cleanGuestName } : {}),
+      })
+      .eq('id', photoId);
+
+    if (cleanGuestName) {
+      await supabaseAdmin
+        .from('guest_sessions')
+        .update({ guest_name: cleanGuestName })
+        .eq('event_id', eventId)
+        .eq('session_token', sessionToken);
+    }
+
+    // 3. Buat 2 Pre-signed PUT URL (Original HD & Preview Thumbnail)
     const originalCmd = new PutObjectCommand({
       Bucket: process.env.R2_BUCKET_NAME!,
       Key: data.original_key,

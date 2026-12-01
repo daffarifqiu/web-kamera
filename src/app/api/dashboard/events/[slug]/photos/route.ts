@@ -1,12 +1,16 @@
-// Lokasi: src/app/api/dashboard/events/[slug]/photos/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 function getSupabaseAdmin() {
-  const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim().replace(/^["']+|["']+$/g, '').replace(/\/+$/, '');
-  const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim().replace(/^["']+|["']+$/g, '');
+  const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || '')
+    .trim()
+    .replace(/^["']+|["']+$/g, '')
+    .replace(/\/+$/, '');
+  const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || '')
+    .trim()
+    .replace(/^["']+|["']+$/g, '');
   return createClient(url, key);
 }
 
@@ -36,7 +40,7 @@ async function verifyHostOwnership(req: NextRequest, slug: string) {
   const { data: event, error: eventError } = await getSupabaseAdmin()
     .from('events')
     .select(
-      'id, owner_id, slug, title, event_date, package_tier, max_guests, guest_gallery_mode, expires_at'
+      'id, owner_id, slug, title, event_date, event_category, reveal_mode, reveal_at, locked_preset, frame_theme, table_card_label, table_card_message, package_tier, max_guests, shots_per_guest, paid_amount, guest_gallery_mode, expires_at'
     )
     .eq('slug', slug)
     .single();
@@ -52,7 +56,6 @@ async function verifyHostOwnership(req: NextRequest, slug: string) {
   return { user, event };
 }
 
-// GET: Ambil detail acara, statistik tamu, dan daftar foto beserta URL R2
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ slug: string }> }
@@ -78,7 +81,9 @@ export async function GET(
           .eq('event_id', event.id),
         getSupabaseAdmin()
           .from('photos')
-          .select('id, r2_object_key, r2_preview_key, filter_used, is_hidden, created_at')
+          .select(
+            'id, r2_object_key, r2_preview_key, filter_used, preset, guest_name, is_hidden, created_at'
+          )
           .eq('event_id', event.id)
           .order('created_at', { ascending: false }),
       ]);
@@ -107,7 +112,7 @@ export async function GET(
         const originalDownloadCommand = new GetObjectCommand({
           Bucket: process.env.R2_BUCKET_NAME!,
           Key: photo.r2_object_key,
-          ResponseContentDisposition: `attachment; filename="${slug}-HD-${fileNumber}.jpg"`,
+          ResponseContentDisposition: `attachment; filename="kuma-${slug}-HD-${fileNumber}.jpg"`,
         });
 
         const [previewUrl, originalUrl, downloadUrl] = await Promise.all([
@@ -118,6 +123,8 @@ export async function GET(
 
         return {
           ...photo,
+          preset: photo.preset || photo.filter_used || 'ginger',
+          guest_name: photo.guest_name || 'Tamu',
           previewUrl,
           originalUrl,
           downloadUrl,
@@ -131,8 +138,17 @@ export async function GET(
         slug: event.slug,
         title: event.title,
         event_date: event.event_date,
-        package_tier: event.package_tier,
-        max_guests: event.max_guests,
+        event_category: event.event_category || 'wedding',
+        reveal_mode: event.reveal_mode || 'live',
+        reveal_at: event.reveal_at || null,
+        locked_preset: event.locked_preset || null,
+        frame_theme: event.frame_theme || 'paper',
+        table_card_label: event.table_card_label || 'MEJA TAMU',
+        table_card_message: event.table_card_message || '',
+        package_tier: event.package_tier || 'trial_5',
+        max_guests: event.max_guests || 5,
+        shots_per_guest: event.shots_per_guest || 24,
+        paid_amount: event.paid_amount || 0,
         guest_gallery_mode: event.guest_gallery_mode || 'own_only',
         expires_at: event.expires_at,
       },
@@ -149,7 +165,6 @@ export async function GET(
   }
 }
 
-// PATCH: Ubah pengaturan privasi galeri tamu atau sembunyikan/tampilkan foto
 export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ slug: string }> }
@@ -168,20 +183,7 @@ export async function PATCH(
     const { event } = authResult;
     const body = await req.json();
 
-    // Opsi 1: Ubah mode privasi galeri tamu ('own_only' vs 'all_photos')
-    if (body.guestGalleryMode === 'own_only' || body.guestGalleryMode === 'all_photos') {
-      const { error } = await getSupabaseAdmin()
-        .from('events')
-        .update({ guest_gallery_mode: body.guestGalleryMode })
-        .eq('id', event.id);
-
-      if (error) {
-        return NextResponse.json({ error: 'UPDATE_MODE_FAILED' }, { status: 500 });
-      }
-      return NextResponse.json({ ok: true });
-    }
-
-    // Opsi 2: Sembunyikan / tampilkan foto tertentu
+    // Opsi 1: Sembunyikan / tampilkan foto tertentu
     if (typeof body.photoId === 'string' && typeof body.isHidden === 'boolean') {
       const { error } = await getSupabaseAdmin()
         .from('photos')
@@ -191,6 +193,60 @@ export async function PATCH(
 
       if (error) {
         return NextResponse.json({ error: 'UPDATE_PHOTO_FAILED' }, { status: 500 });
+      }
+      return NextResponse.json({ ok: true });
+    }
+
+    // Opsi 2: Pembaruan pengaturan acara & Kuma Vault
+    const updates: Record<string, unknown> = {};
+
+    if (typeof body.title === 'string' && body.title.trim().length >= 3) {
+      updates.title = body.title.trim();
+    }
+    if (typeof body.eventDate === 'string' && body.eventDate.trim()) {
+      updates.event_date = body.eventDate.trim();
+    }
+    if (typeof body.eventCategory === 'string' && body.eventCategory.trim()) {
+      updates.event_category = body.eventCategory.trim();
+    }
+    if (body.guestGalleryMode === 'own_only' || body.guestGalleryMode === 'all_photos') {
+      updates.guest_gallery_mode = body.guestGalleryMode;
+    }
+    if (
+      body.revealMode === 'live' ||
+      body.revealMode === 'locked' ||
+      body.revealMode === 'scheduled'
+    ) {
+      updates.reveal_mode = body.revealMode;
+    }
+    if (body.revealAt !== undefined) {
+      updates.reveal_at = body.revealAt || null;
+    }
+    if (body.lockedPreset !== undefined) {
+      updates.locked_preset = body.lockedPreset || null;
+    }
+    if (
+      body.frameTheme === 'paper' ||
+      body.frameTheme === 'terracotta' ||
+      body.frameTheme === 'strip35'
+    ) {
+      updates.frame_theme = body.frameTheme;
+    }
+    if (typeof body.tableCardLabel === 'string') {
+      updates.table_card_label = body.tableCardLabel.trim() || 'MEJA TAMU';
+    }
+    if (typeof body.tableCardMessage === 'string') {
+      updates.table_card_message = body.tableCardMessage.trim();
+    }
+
+    if (Object.keys(updates).length > 0) {
+      const { error } = await getSupabaseAdmin()
+        .from('events')
+        .update(updates)
+        .eq('id', event.id);
+
+      if (error) {
+        return NextResponse.json({ error: 'UPDATE_EVENT_FAILED' }, { status: 500 });
       }
       return NextResponse.json({ ok: true });
     }
