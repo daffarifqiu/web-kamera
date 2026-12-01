@@ -95,59 +95,65 @@ export function usePhotoUploadQueue({
           break;
         }
 
-        // Buang item lama yang terlalu besar (> 4.2MB) agar tidak menyumbat Vercel 4.5MB limit
-        if (item.originalBlob && item.originalBlob.size > 4_200_000) {
-          await removeQueuedPhoto(item.id);
-          await refreshPendingCount();
-          setLastUploadError('Foto lama terlalu besar dihapus dari antrean. Silakan jepret ulang.');
-          continue;
-        }
-
         try {
           const savedName =
             typeof window !== 'undefined'
               ? localStorage.getItem(`kuma_guest_name_${item.slug}`) || ''
               : '';
 
-          const formData = new FormData();
-          formData.append('eventId', item.eventId);
-          formData.append('sessionToken', item.sessionToken);
-          formData.append('photoId', item.id);
-          formData.append('filterUsed', item.filterUsed || 'ginger');
-          if (savedName) {
-            formData.append('guestName', savedName);
-          }
-          formData.append('originalFile', item.originalBlob, `${item.id}.jpg`);
-          formData.append(
-            'previewFile',
-            item.previewBlob || item.originalBlob,
-            `${item.id}-prev.jpg`
-          );
-
-          const uploadRes = await fetch(`/api/events/${item.slug}/upload-url`, {
+          // 1. Minta Pre-signed URLs dari server (mendukung Master HD 2-5MB tanpa limit Vercel)
+          const ticketRes = await fetch(`/api/events/${item.slug}/upload-url`, {
             method: 'POST',
-            body: formData,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              eventId: item.eventId,
+              sessionToken: item.sessionToken,
+              photoId: item.id,
+              filterUsed: item.filterUsed || 'ginger',
+              guestName: savedName,
+            }),
           });
 
-          if (uploadRes.status === 403 || uploadRes.status === 404 || uploadRes.status === 413) {
+          if (ticketRes.status === 403 || ticketRes.status === 404) {
             await removeQueuedPhoto(item.id);
             await refreshPendingCount();
-            if (uploadRes.status === 413) {
-              setLastUploadError('Ukuran foto melebihi batas server.');
-            }
             continue;
           }
 
-          if (!uploadRes.ok) {
-            let serverMsg = `HTTP ${uploadRes.status}`;
+          if (!ticketRes.ok) {
+            let serverMsg = `HTTP ${ticketRes.status}`;
             try {
-              const errJson = await uploadRes.json();
+              const errJson = await ticketRes.json();
               if (errJson?.error) serverMsg = errJson.error;
             } catch {}
             throw new Error(serverMsg);
           }
 
-          const { remainingShots } = await uploadRes.json();
+          const { originalUploadUrl, previewUploadUrl, remainingShots } =
+            await ticketRes.json();
+
+          // 2. Unggah Master HD (~2MB) & Preview ringan (~120KB) langsung ke Cloudflare R2
+          const [origRes, prevRes] = await Promise.all([
+            fetch(originalUploadUrl, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'image/jpeg' },
+              body: item.originalBlob,
+            }),
+            fetch(previewUploadUrl, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'image/jpeg' },
+              body: item.previewBlob || item.originalBlob,
+            }),
+          ]);
+
+          if (!origRes.ok || !prevRes.ok) {
+            // Rollback slot di database agar tidak ada gambar kosong/coret
+            await fetch(
+              `/api/events/${item.slug}/upload-url?photoId=${encodeURIComponent(item.id)}`,
+              { method: 'DELETE' }
+            );
+            throw new Error(`R2 Upload gagal (${origRes.status}/${prevRes.status})`);
+          }
 
           setLastUploadError(null);
           await removeQueuedPhoto(item.id);

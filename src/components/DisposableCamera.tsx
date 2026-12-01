@@ -180,7 +180,7 @@ export default function DisposableCamera({
   ): HTMLCanvasElement => {
     const rawW = video.videoWidth || 1280;
     const rawH = video.videoHeight || 960;
-    const maxDim = 1600;
+    const maxDim = 2400;
     const scaleDown = Math.max(rawW, rawH) > maxDim ? maxDim / Math.max(rawW, rawH) : 1;
     const srcW = Math.round(rawW * scaleDown);
     const srcH = Math.round(rawH * scaleDown);
@@ -268,7 +268,7 @@ export default function DisposableCamera({
       );
 
       const originalBlob = await new Promise<Blob | null>((resolve) =>
-        framedCanvas.toBlob(resolve, 'image/jpeg', 0.85)
+        framedCanvas.toBlob(resolve, 'image/jpeg', 0.95)
       );
       if (!originalBlob) throw new Error('Gagal memproses foto HD');
 
