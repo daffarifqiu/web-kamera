@@ -3,7 +3,7 @@
 import React, { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
-import { KUMA_PACKAGES, PackageTierId, getPackageById } from '@/lib/packages';
+import { KUMA_PACKAGES, PackageTierId } from '@/lib/packages';
 
 const STEP_ORDER = [
   { key: 'category', path: '/create', label: 'Kategori' },
@@ -24,7 +24,7 @@ interface WizardState {
   slug: string;
   email: string;
   password: string;
-  lockedPreset: string; // '' = bebas pilih tamu
+  lockedPreset: string;
   revealMode: 'live' | 'locked' | 'scheduled';
   revealAt: string;
   tableCardLabel: string;
@@ -85,7 +85,6 @@ function KumaCreateWizardContent() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submittingMode, setSubmittingMode] = useState<'trial' | 'paid' | null>(null);
 
-  // State QRIS bila user memilih opsi "Bayar Paket Pilihan" di langkah ke-10
   const [qrisModal, setQrisModal] = useState<{
     slug: string;
     orderId: string;
@@ -94,7 +93,6 @@ function KumaCreateWizardContent() {
     packageName: string;
   } | null>(null);
 
-  // Muat state tersimpan + baca query ?tier=... jika user klik "Beli Paket Ini" dari Landing Page
   useEffect(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -200,13 +198,11 @@ function KumaCreateWizardContent() {
         localStorage.removeItem(STORAGE_KEY);
       } catch {}
 
-      // Opsi 1: Coba Gratis (5 Tamu) -> Langsung masuk Dashboard Host
       if (mode === 'trial') {
         router.push(`/dashboard/${createJson.slug}`);
         return;
       }
 
-      // Opsi 2: Bayar Paket Pilihan -> Langsung terbitkan QRIS Midtrans
       if (!createJson.accessToken) {
         router.push(`/dashboard/${createJson.slug}`);
         return;
@@ -252,7 +248,6 @@ function KumaCreateWizardContent() {
 
   return (
     <main className="min-h-screen bg-[#F7F4EF] text-[#1C1B19] flex flex-col">
-      {/* Header Wizard */}
       <header className="sticky top-0 z-30 bg-[#F7F4EF]/95 backdrop-blur border-b border-[#DFD9CE]">
         <div className="max-w-2xl mx-auto px-4 h-16 flex items-center justify-between">
           <Link href="/" className="font-bold text-xl tracking-tight">
@@ -279,7 +274,6 @@ function KumaCreateWizardContent() {
         </div>
       </header>
 
-      {/* Konten Langkah */}
       <div className="flex-1 max-w-2xl w-full mx-auto px-4 py-8 sm:py-12">
         {errorMsg && (
           <div className="mb-6 bg-[#B83A2D]/10 border border-[#B83A2D] text-[#B83A2D] text-xs font-medium px-4 py-3 rounded-2xl">
@@ -354,7 +348,7 @@ function KumaCreateWizardContent() {
                 Beri nama acara & buat akses Host
               </h1>
               <p className="text-xs sm:text-sm text-[#57534E] mt-1.5">
-                Link kamera akan dibagikan ke tamu lewat QR Code, sedangkan email & password digunakan untuk mengelola Kuma Vault.
+                Link kamera dibagikan ke tamu lewat QR Code, sedangkan email & password digunakan untuk mengelola Kuma Vault.
               </p>
             </div>
 
@@ -445,7 +439,7 @@ function KumaCreateWizardContent() {
                 Pilih preset tone analog acara
               </h1>
               <p className="text-xs sm:text-sm text-[#57534E] mt-1.5">
-                Kamu dapat membebaskan tamu mengganti preset atau mengunci satu nuansa film agar seluruh album seragam.
+                Bebaskan tamu mengganti preset atau kunci satu nuansa film agar seluruh album seragam.
               </p>
             </div>
 
@@ -611,7 +605,6 @@ function KumaCreateWizardContent() {
                 />
               </div>
 
-              {/* Pratinjau Mini Kartu Meja */}
               <div className="bg-[#F7F4EF] border border-[#DFD9CE] rounded-2xl p-5 text-center space-y-2 max-w-xs mx-auto shadow-sm">
                 <p className="font-mono text-[10px] tracking-widest text-[#B83A2D] font-bold uppercase">
                   {form.tableCardLabel || 'MEJA TAMU'}
@@ -858,7 +851,6 @@ function KumaCreateWizardContent() {
               </p>
             </div>
 
-            {/* Kartu Pemilihan Paket Berbayar */}
             <div className="bg-[#EFECE6] border border-[#DFD9CE] rounded-3xl p-6 space-y-5">
               <div className="flex items-baseline justify-between gap-2">
                 <div>
@@ -906,7 +898,6 @@ function KumaCreateWizardContent() {
                 ))}
               </div>
 
-              {/* 2 OPSI AKHIR: BAYAR PAKET PILIHAN ATAU COBA GRATIS */}
               <div className="pt-3 border-t border-[#DFD9CE] grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <button
                   type="button"
@@ -934,7 +925,6 @@ function KumaCreateWizardContent() {
           </div>
         )}
 
-        {/* Navigasi Bawah Wizard */}
         <div className="mt-8 flex items-center justify-between">
           {currentStepIndex > 0 ? (
             <button
@@ -960,7 +950,6 @@ function KumaCreateWizardContent() {
         </div>
       </div>
 
-      {/* Modal QRIS Langsung Setelah Memilih Bayar di Langkah 10 */}
       {qrisModal && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-[#F7F4EF] border border-[#DFD9CE] rounded-3xl max-w-sm w-full p-6 text-center space-y-4 shadow-2xl">
@@ -1003,6 +992,7 @@ function KumaCreateWizardContent() {
     </main>
   );
 }
+
 export default function KumaCreateWizardPage() {
   return (
     <Suspense
