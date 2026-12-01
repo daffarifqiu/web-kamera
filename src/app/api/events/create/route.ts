@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { getPackageById } from '@/lib/packages';
 
 function cleanEnvValue(raw?: string): string {
   return (raw || '')
@@ -25,20 +26,9 @@ export async function POST(req: NextRequest) {
     const anonKey = cleanEnvValue(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
     const serviceRoleKey = cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY);
 
-    if (
-      !supabaseUrl ||
-      !supabaseUrl.startsWith('https://') ||
-      supabaseUrl.includes('supabase.com/dashboard')
-    ) {
+    if (!supabaseUrl || !serviceRoleKey || !anonKey) {
       return NextResponse.json(
-        { error: 'Konfigurasi NEXT_PUBLIC_SUPABASE_URL belum tepat.' },
-        { status: 500 }
-      );
-    }
-
-    if (!serviceRoleKey || !anonKey) {
-      return NextResponse.json(
-        { error: 'Kunci Supabase belum terisi lengkap.' },
+        { error: 'Konfigurasi Supabase belum lengkap di server.' },
         { status: 500 }
       );
     }
@@ -74,6 +64,22 @@ export async function POST(req: NextRequest) {
       typeof body.frameTheme === 'string' && body.frameTheme.trim()
         ? body.frameTheme.trim()
         : 'paper';
+    const tableCardLabel =
+      typeof body.tableCardLabel === 'string' && body.tableCardLabel.trim()
+        ? body.tableCardLabel.trim().slice(0, 40)
+        : 'MEJA TAMU';
+    const tableCardMessage =
+      typeof body.tableCardMessage === 'string' && body.tableCardMessage.trim()
+        ? body.tableCardMessage.trim().slice(0, 180)
+        : 'Scan QR untuk memotret 24 ekspose analog. Foto terkumpul di Kuma Vault.';
+    const guestGalleryMode =
+      body.guestGalleryMode === 'all_photos' ? 'all_photos' : 'own_only';
+
+    const requestedTier =
+      typeof body.packageTier === 'string' && body.packageTier.trim()
+        ? body.packageTier.trim()
+        : 'trial_5';
+    const targetPkg = getPackageById(requestedTier);
 
     if (rawTitle.length < 3) {
       return NextResponse.json(
@@ -92,7 +98,7 @@ export async function POST(req: NextRequest) {
 
     if (!cleanEmail || !cleanEmail.includes('@')) {
       return NextResponse.json(
-        { error: 'Masukkan alamat email yang valid.' },
+        { error: 'Masukkan alamat email host yang valid.' },
         { status: 400 }
       );
     }
@@ -104,18 +110,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { data: existingEvent, error: slugCheckError } = await supabaseAdmin
+    const { data: existingEvent } = await supabaseAdmin
       .from('events')
       .select('id')
       .eq('slug', cleanSlug)
       .maybeSingle();
-
-    if (slugCheckError) {
-      return NextResponse.json(
-        { error: `Gagal memeriksa database (${slugCheckError.message}).` },
-        { status: 500 }
-      );
-    }
 
     if (existingEvent) {
       return NextResponse.json(
@@ -168,11 +167,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Dapatkan access_token sesi agar wizard bisa langsung membuka checkout QRIS jika user memilih bayar
+    const { data: sessionLogin } = await supabasePublic.auth.signInWithPassword({
+      email: cleanEmail,
+      password,
+    });
+    const accessToken = sessionLogin?.session?.access_token || null;
+
     const parsedDate = eventDate ? Date.parse(eventDate) : Date.now();
     const baseTimestamp = Number.isNaN(parsedDate)
       ? Date.now()
       : Math.max(Date.now(), parsedDate);
-    const expiresAt = new Date(baseTimestamp + 7 * 24 * 60 * 60 * 1000).toISOString();
+    // Semua acara dibuat mulai sebagai trial_5 aktif terlebih dahulu; jika user bayar QRIS di langkah 10, webhook/checkout akan otomatis upgrade ke paket pilihan
+    const expiresAt = new Date(baseTimestamp + 30 * 24 * 60 * 60 * 1000).toISOString();
 
     const { data: newEvent, error: insertError } = await supabaseAdmin
       .from('events')
@@ -186,11 +193,13 @@ export async function POST(req: NextRequest) {
         reveal_at: revealAt,
         locked_preset: lockedPreset,
         frame_theme: frameTheme,
+        table_card_label: tableCardLabel,
+        table_card_message: tableCardMessage,
         package_tier: 'trial_5',
         max_guests: 5,
         shots_per_guest: 24,
         paid_amount: 0,
-        guest_gallery_mode: 'own_only',
+        guest_gallery_mode: guestGalleryMode,
         expires_at: expiresAt,
       })
       .select('id, slug, title')
@@ -205,15 +214,21 @@ export async function POST(req: NextRequest) {
 
     await supabaseAdmin.from('system_logs').insert({
       level: 'info',
-      source: 'event-create',
-      message: `Kuma Roll baru dibuat: ${newEvent.title} (/e/${newEvent.slug})`,
-      metadata: { event_id: newEvent.id, owner_email: cleanEmail, event_category: eventCategory },
+      source: 'event-create-wizard',
+      message: `Roll baru dibuat via wizard: ${newEvent.title} (/e/${newEvent.slug}) - target ${targetPkg.id}`,
+      metadata: {
+        event_id: newEvent.id,
+        owner_email: cleanEmail,
+        event_category: eventCategory,
+        requested_tier: targetPkg.id,
+      },
     });
 
     return NextResponse.json({
       ok: true,
       slug: newEvent.slug,
       title: newEvent.title,
+      accessToken,
     });
   } catch (err) {
     const detail = err instanceof Error ? err.message : 'Unknown error';
