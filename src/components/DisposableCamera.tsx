@@ -16,6 +16,7 @@ interface DisposableCameraProps {
   lockedPreset?: string | null;
   frameTheme?: KumaFrameTheme;
   onOpenVault?: () => void;
+  onRemainingChange?: (nextRemaining: number) => void;
 }
 
 export const KUMA_PRESETS: Record<
@@ -78,6 +79,7 @@ export default function DisposableCamera({
   lockedPreset,
   frameTheme = 'paper',
   onOpenVault,
+  onRemainingChange,
 }: DisposableCameraProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -113,7 +115,11 @@ export default function DisposableCamera({
   const { pendingCount, isSyncing, isOnline } = usePhotoUploadQueue({
     slug,
     onRemainingShotsSync: (serverRemaining) => {
-      setRemainingShots((prev) => Math.min(prev, serverRemaining));
+      setRemainingShots((prev) => {
+        const next = Math.min(prev, serverRemaining);
+        onRemainingChange?.(next);
+        return next;
+      });
     },
   });
 
@@ -281,7 +287,11 @@ export default function DisposableCamera({
         previewCanvas.toBlob(resolve, 'image/jpeg', 0.72)
       );
 
-      setRemainingShots((prev) => Math.max(0, prev - 1));
+      setRemainingShots((prev) => {
+        const next = Math.max(0, prev - 1);
+        onRemainingChange?.(next);
+        return next;
+      });
 
       await addPhotoToQueue({
         id: crypto.randomUUID(),

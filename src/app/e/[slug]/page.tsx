@@ -454,6 +454,7 @@ function GuestEventContent() {
           guestName={guestName}
           lockedPreset={meta?.lockedPreset || null}
           frameTheme={frameTheme}
+          onRemainingChange={(next) => setEffectiveRemainingShots(next)}
           onOpenVault={() => {
             setActiveTab('vault');
             void loadGuestVault();

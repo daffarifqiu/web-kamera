@@ -10,7 +10,7 @@ import {
   PackageTierId,
   calculateUpgradeDifference,
   getPackageById,
-} from '../../../../lib/packages';
+} from '@/lib/packages';
 
 let cachedSupabase: ReturnType<typeof createClient> | null = null;
 function getSupabase() {
