@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { KumaLogo } from '@/components/KumaLogo';
 
 export function KumaHeroMorph() {
   const [morphed, setMorphed] = useState(false);
@@ -164,7 +165,7 @@ export function KumaHeroMorph() {
             </div>
           </div>
 
-          {/* CENTER MORPH: Cat Camera -> kuma. */}
+          {/* CENTER MORPH: Cat Camera -> Logo SVG kuma. */}
           <div
             style={{
               transform: `translate3d(${tilt.x * 10}px, ${-36 + tilt.y * 10}px, 90px)`,
@@ -218,11 +219,8 @@ export function KumaHeroMorph() {
                   : 'opacity-0 scale-125 translate-y-3 pointer-events-none'
               }`}
             >
-              <div className="inline-flex items-baseline font-serif font-bold text-6xl sm:text-8xl tracking-tight text-[#1C1B19]">
-                <span>kuma</span>
-                <span className="text-[#B83A2D]">.</span>
-              </div>
-              <p className="mt-1 font-mono text-[10px] sm:text-xs uppercase tracking-[0.22em] text-[#57534E]">
+              <KumaLogo className="h-20 sm:h-28 w-auto mx-auto drop-shadow-[0_12px_28px_rgba(36,35,30,0.14)]" />
+              <p className="mt-2 font-mono text-[10px] sm:text-xs uppercase tracking-[0.22em] text-[#57534E]">
                 ANALOG SOUL · SHARED MEMORIES
               </p>
             </div>
