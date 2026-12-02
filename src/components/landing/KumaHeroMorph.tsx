@@ -2,17 +2,22 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { KumaLogo } from '@/components/KumaLogo';
 
 export function KumaHeroMorph() {
-  const [morphed, setMorphed] = useState(false);
+  const [phase, setPhase] = useState<'standby' | 'shutter' | 'unfurled'>('standby');
+  const [replayKey, setReplayKey] = useState(0);
   const [tilt, setTilt] = useState({ x: 0, y: 0 });
   const stageRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const timer = setTimeout(() => setMorphed(true), 1100);
-    return () => clearTimeout(timer);
-  }, []);
+    setPhase('standby');
+    const t1 = setTimeout(() => setPhase('shutter'), 380);
+    const t2 = setTimeout(() => setPhase('unfurled'), 720);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, [replayKey]);
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!stageRef.current) return;
@@ -29,6 +34,76 @@ export function KumaHeroMorph() {
       onPointerLeave={() => setTilt({ x: 0, y: 0 })}
       className="relative min-h-[100svh] flex flex-col justify-between overflow-hidden bg-[#EFECE6] text-[#1C1B19] pt-20 pb-8 px-5 sm:px-10 select-none"
     >
+      <style>{`
+        @keyframes kumaRibbonUnfurl {
+          0% {
+            clip-path: inset(0% 100% 0% 0% round 24px);
+            transform: translateX(-18px) scale(0.97);
+            filter: blur(6px);
+            opacity: 0;
+          }
+          35% {
+            opacity: 1;
+          }
+          100% {
+            clip-path: inset(0% 0% 0% 0% round 0px);
+            transform: translateX(0px) scale(1);
+            filter: blur(0px);
+            opacity: 1;
+          }
+        }
+
+        @keyframes kumaDotGlide {
+          0% {
+            transform: translate(-310px, -42px) scale(0.5);
+            opacity: 0;
+          }
+          28% {
+            transform: translate(-310px, -42px) scale(1.35);
+            opacity: 1;
+          }
+          45% {
+            transform: translate(-310px, -42px) scale(0.82);
+            opacity: 1;
+          }
+          100% {
+            transform: translate(0px, 0px) scale(1);
+            opacity: 1;
+          }
+        }
+
+        @keyframes kumaApertureRing {
+          0% {
+            transform: translate(-310px, -42px) scale(0.6);
+            opacity: 0.75;
+          }
+          55% {
+            transform: translate(-310px, -42px) scale(2.4);
+            opacity: 0;
+          }
+          100% {
+            transform: translate(-310px, -42px) scale(2.4);
+            opacity: 0;
+          }
+        }
+
+        .kuma-word-animate {
+          animation: kumaRibbonUnfurl 1.15s cubic-bezier(0.22, 1, 0.36, 1) 0.42s both;
+        }
+
+        .kuma-dot-animate {
+          transform-box: fill-box;
+          transform-origin: center;
+          animation: kumaDotGlide 1.15s cubic-bezier(0.22, 1, 0.36, 1) 0.08s both;
+        }
+
+        .kuma-ring-animate {
+          transform-box: fill-box;
+          transform-origin: center;
+          animation: kumaApertureRing 1.1s cubic-bezier(0.16, 1, 0.3, 1) 0.32s both;
+        }
+      `}</style>
+
       {/* Editorial Warm Scenic Backdrop + Soft Mist Gradient */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0">
         <img
@@ -126,7 +201,6 @@ export function KumaHeroMorph() {
             className="absolute left-20 sm:left-28 w-[184px] sm:w-[212px] aspect-[9/19.2] rounded-[34px] bg-[#161513] p-2.5 shadow-[0_35px_70px_-15px_rgba(28,27,25,0.55)] border border-white/20 transition-transform duration-300 ease-out z-20"
           >
             <div className="w-full h-full rounded-[26px] bg-[#161513] text-[#F7F4EF] flex flex-col justify-between p-2.5 overflow-hidden">
-              {/* Dynamic Island & Status */}
               <div className="flex flex-col items-center gap-1 pt-0.5">
                 <div className="w-14 h-3 rounded-full bg-black border border-white/10" />
                 <div className="w-full flex items-center justify-between px-1 font-mono text-[7px] text-[#A8A29E]">
@@ -135,14 +209,12 @@ export function KumaHeroMorph() {
                 </div>
               </div>
 
-              {/* Viewfinder Live Photo */}
               <div className="relative my-1.5 flex-1 rounded-2xl overflow-hidden border border-white/15">
                 <img
                   src="https://images.unsplash.com/photo-1583939003579-730e3918a45a?auto=format&fit=crop&w=500&q=80"
                   alt="Candid Wedding Toast"
                   className="w-full h-full object-cover contrast-[1.06] saturate-[1.1]"
                 />
-                {/* Viewfinder Crosshair */}
                 <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                   <div className="w-12 h-12 rounded-full border border-white/45 flex items-center justify-center">
                     <div className="w-1 h-1 rounded-full bg-[#A03E2D]" />
@@ -153,7 +225,6 @@ export function KumaHeroMorph() {
                 </span>
               </div>
 
-              {/* Camera Controls */}
               <div className="pt-1 pb-0.5 flex items-center justify-between px-2">
                 <span className="w-6 h-6 rounded-lg bg-white/10 flex items-center justify-center font-mono text-[8px]">
                   24
@@ -167,77 +238,89 @@ export function KumaHeroMorph() {
           </div>
         </div>
 
-        {/* RIGHT COLUMN (Cols 6-12): Viewfinder Logo Morph + Editorial Copy & CTA */}
+        {/* RIGHT COLUMN (Cols 6-12): Organic Shutter-to-Ribbon Unfurl Logo kuma. */}
         <div className="lg:col-span-7 flex flex-col items-center lg:items-end text-center lg:text-right space-y-8 lg:pl-10">
-          {/* Viewfinder Frame dengan Morphing Cat-Camera -> Logo SVG kuma. */}
           <div
-            onClick={() => setMorphed((prev) => !prev)}
-            title="Klik untuk animasi logo"
-            className="relative w-full max-w-md h-44 sm:h-52 flex items-center justify-center cursor-pointer lg:mr-6"
+            onClick={() => setReplayKey((k) => k + 1)}
+            title="Klik untuk memutar ulang animasi shutter kuma."
+            className="group relative w-full max-w-md h-44 sm:h-52 flex items-center justify-center cursor-pointer lg:mr-6"
           >
             {/* 4 Corner Viewfinder Crop Marks */}
-            <span className="absolute top-0 left-0 w-5 h-5 border-t-2 border-l-2 border-[#1C1B19]/45" />
-            <span className="absolute top-0 right-0 w-5 h-5 border-t-2 border-r-2 border-[#1C1B19]/45" />
-            <span className="absolute bottom-0 left-0 w-5 h-5 border-b-2 border-l-2 border-[#1C1B19]/45" />
-            <span className="absolute bottom-0 right-0 w-5 h-5 border-b-2 border-r-2 border-[#1C1B19]/45" />
-
-            {/* State 1: Cat-Ear Disposable Camera Icon */}
-            <div
-              className={`transition-all duration-700 ease-out flex flex-col items-center ${
-                morphed
-                  ? 'opacity-0 scale-50 -rotate-6 pointer-events-none absolute'
-                  : 'opacity-100 scale-100 rotate-0'
+            <span
+              className={`absolute top-0 left-0 w-5 h-5 border-t-2 border-l-2 transition-all duration-700 ${
+                phase === 'unfurled'
+                  ? 'border-[#1C1B19]/35 translate-x-0 translate-y-0'
+                  : 'border-[#A03E2D] translate-x-2 translate-y-2'
               }`}
-            >
-              <div className="w-24 h-24 rounded-[28px] bg-[#24231e] text-[#F7F4EF] shadow-xl flex items-center justify-center border-2 border-[#A03E2D]/50">
-                <svg viewBox="0 0 120 120" className="w-16 h-16" fill="none">
-                  <path
-                    d="M28 42 L34 20 L50 36 Z"
-                    fill="#A03E2D"
-                    stroke="#F7F4EF"
-                    strokeWidth="2.5"
-                    strokeLinejoin="round"
-                  />
-                  <path
-                    d="M92 42 L86 20 L70 36 Z"
-                    fill="#A03E2D"
-                    stroke="#F7F4EF"
-                    strokeWidth="2.5"
-                    strokeLinejoin="round"
-                  />
-                  <rect
-                    x="18"
-                    y="38"
-                    width="84"
-                    height="56"
-                    rx="14"
-                    fill="#2E2C27"
-                    stroke="#F7F4EF"
-                    strokeWidth="3"
-                  />
-                  <circle cx="60" cy="66" r="18" stroke="#F7F4EF" strokeWidth="3" />
-                  <circle cx="60" cy="66" r="9" fill="#A03E2D" />
-                  <rect x="82" y="46" width="12" height="7" rx="2" fill="#F7F4EF" />
-                </svg>
-              </div>
-              <span className="mt-2 font-mono text-[9px] tracking-[0.25em] text-[#57534E]">
-                SHUTTER READY
-              </span>
-            </div>
-
-            {/* State 2: Official kuma. SVG Wordmark */}
-            <div
-              className={`transition-all duration-700 ease-out ${
-                morphed
-                  ? 'opacity-100 scale-100 translate-y-0'
-                  : 'opacity-0 scale-125 translate-y-3 pointer-events-none'
+            />
+            <span
+              className={`absolute top-0 right-0 w-5 h-5 border-t-2 border-r-2 transition-all duration-700 ${
+                phase === 'unfurled'
+                  ? 'border-[#1C1B19]/35 translate-x-0 translate-y-0'
+                  : 'border-[#A03E2D] -translate-x-2 translate-y-2'
               }`}
+            />
+            <span
+              className={`absolute bottom-0 left-0 w-5 h-5 border-b-2 border-l-2 transition-all duration-700 ${
+                phase === 'unfurled'
+                  ? 'border-[#1C1B19]/35 translate-x-0 translate-y-0'
+                  : 'border-[#A03E2D] translate-x-2 -translate-y-2'
+              }`}
+            />
+            <span
+              className={`absolute bottom-0 right-0 w-5 h-5 border-b-2 border-r-2 transition-all duration-700 ${
+                phase === 'unfurled'
+                  ? 'border-[#1C1B19]/35 translate-x-0 translate-y-0'
+                  : 'border-[#A03E2D] -translate-x-2 -translate-y-2'
+              }`}
+            />
+
+            {/* Single-SVG Organic Morph: Shutter Dot -> Film Ribbon Wordmark kuma. */}
+            <svg
+              key={replayKey}
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="240 425 625 230"
+              className="h-24 sm:h-32 w-auto overflow-visible drop-shadow-[0_12px_28px_rgba(36,35,30,0.08)] transition-transform duration-500 group-hover:scale-[1.02]"
+              role="img"
+              aria-label="kuma."
             >
-              <KumaLogo className="h-24 sm:h-32 w-auto drop-shadow-[0_10px_25px_rgba(36,35,30,0.1)]" />
-            </div>
+              {/* Unfurling Wordmark Ribbon (k-u-m-a) */}
+              <g className="kuma-word-animate">
+                <path
+                  fill="#24231e"
+                  d="M296.22,555.45c-4,4-7.59,7.42-10.89,11a7.19,7.19,0,0,0-1.55,4c-.24,2.86,0,5.75-.14,8.62a39.84,39.84,0,0,1-.95,7.53c-1.59,6.27-7.22,10.36-13.95,10.44-7.1.09-12.37-3.47-14.19-10a30.05,30.05,0,0,1-1.06-8q-.06-59.4.05-118.8a27.73,27.73,0,0,1,.53-5.53c2-9.73,8.33-14,18.1-12.37,4.51.77,8,3.23,9.42,7.55a36.27,36.27,0,0,1,1.95,10.87c.18,21.49.08,43,.08,64.48,0,1.81,0,3.61,0,6.53,2-1.84,3.22-2.88,4.35-4q16.67-16.71,33.31-33.46c4.4-4.44,9.47-7,15.88-6.42,4.56.39,8.17,2.28,10.19,6.46s1.86,8.63-1.07,12.47a64.59,64.59,0,0,1-6.49,7.11c-6.44,6.25-12.9,12.46-19.51,18.53-2,1.85-2.36,3.5-.93,5.71,1.66,2.55,3.15,5.22,4.93,7.68,6.73,9.33,13.53,18.61,20.32,27.9,11,15,24.28,27.35,41.24,35.24,26.42,12.29,52.93,12.32,79.29-.37a53.94,53.94,0,0,0,7.79-4.75c13.56-9.66,21.66-22.6,23.14-39.34.58-6.56,1-13.16,1.1-19.74.16-12.69,0-25.38,0-38.08,0-1.35,0-2.71,0-4.06.35-10.89,7.66-16.7,18.36-14.53a12.33,12.33,0,0,1,9.18,7.27c.7,1.52,1.24,3.11,2.08,5.25,8.44-9.84,19.18-13.62,31.55-13.14,12.55.49,22.81,5.64,30.56,16.34,1.53-1.75,2.58-3.08,3.76-4.29,14.5-14.84,40.5-15.06,54.56-5.89,9.39,6.12,14.95,14.7,16.24,25.71,1,8.21,1.07,16.52,1.55,24.78.55,9.61.31,19.34,1.79,28.81,4.48,28.72,25.9,44.2,49.83,47.28A76.53,76.53,0,0,0,754,615.68c2.06-.77,4.1-1.62,6.21-2.2A9.4,9.4,0,0,1,770.57,617a8.62,8.62,0,0,1-.49,10.85,27.51,27.51,0,0,1-7.41,6c-15.41,8.53-32.08,11.32-49.49,10.16-9-.59-17.83-1.93-26.29-5.14-29.2-11.08-46.15-32-50.49-63a156.86,156.86,0,0,1-1.14-15.67c-.35-9-.31-17.94-.82-26.89a32.63,32.63,0,0,0-2.33-9.8c-2.69-6.89-9.28-10.55-16.66-9.73-10.73,1.19-17.61,8.48-18.76,20-.22,2.18-.19,4.39-.19,6.59,0,11.85.08,23.69,0,35.54a53.37,53.37,0,0,1-.92,10.08c-1.47,7.29-7.06,11.38-14.75,11.2-8.1-.19-13.34-4.5-14.41-12.16a62.47,62.47,0,0,1-.34-8.61c0-13.37.2-26.74,0-40.1a40.33,40.33,0,0,0-1.91-10.91c-2.28-7.54-7.88-11.32-15.51-11.65-7.26-.32-13.22,2.52-16.95,9.07-3,5.29-3.82,11.12-4,17.11-.26,9-.13,18-1.09,26.85-2.68,24.79-14.31,44.4-35.12,58.42a110.14,110.14,0,0,1-50,18.2c-47.76,5.34-86.06-12.27-116.08-48.93-8.89-10.85-16.79-22.51-25.15-33.79C299,559,297.77,557.46,296.22,555.45Z"
+                />
+                <path
+                  fill="#24231e"
+                  d="M763.65,499.68c.79-1.72,1.28-3,1.92-4.16,3.39-6.25,10.31-9.12,17.85-7.46,6.11,1.35,10.11,6.69,10.15,14q.21,39.32.24,78.64a23.68,23.68,0,0,1-.7,6c-1.66,6.29-6.77,10.13-13.42,10.33-7.38.22-12.25-2.91-14.55-9.37-.34-.95-.64-1.9-1-3a4.68,4.68,0,0,0-1.38.63c-12.52,13.09-33.43,15.88-49.81,8.28-18.3-8.49-28-23.4-30.76-42.93-1.94-13.86,1.17-26.86,8.5-38.86A51.29,51.29,0,0,1,746,489a33.36,33.36,0,0,1,12.93,6.72C760.33,496.87,761.72,498.07,763.65,499.68Zm.58,43.08c-1-4.58-1.47-9.36-3.13-13.69-3.68-9.59-11.19-14.73-21.33-15.29-10-.56-18.25,3-23.33,12.12C711,535.72,710.81,546,715,556.16c6.84,16.65,28.67,20.56,41.2,7.62C761.82,558,763.75,550.79,764.23,542.76Z"
+                />
+                <path
+                  fill="#24231e"
+                  d="M371.48,527c0-8,.12-15.9,0-23.85-.21-11.42,8.42-18.28,21.35-14.41,6.11,1.83,8.55,6.88,8.79,12.93.21,5.24.07,10.49.07,15.73,0,9.81-.07,19.62,0,29.43a43.84,43.84,0,0,0,.86,8c3.18,16.07,21.15,19.77,32,13.25,5-3,7.49-7.76,8.64-13.2a51.4,51.4,0,0,0,.92-10.07c.11-13-.06-26.05.17-39.07a33.79,33.79,0,0,1,1.94-10.34c1.65-4.73,5.47-7.16,10.46-7.55a30.44,30.44,0,0,1,5.06,0c6.65.59,10.84,4.44,12.06,11a18.94,18.94,0,0,1,.41,3.53c-.1,17.42.34,34.86-.54,52.24-.7,13.7-6.51,25.38-18.07,33.71a49.31,49.31,0,0,1-24,8.87,71.63,71.63,0,0,1-27.17-1.89c-15.82-4.41-31.17-19.54-32.35-39.45-.57-9.62-.65-19.26-.95-28.89Z"
+                />
+              </g>
+
+              {/* Expanding Aperture Ring on Shutter Snap */}
+              <circle
+                cx="830.4"
+                cy="579"
+                r="24"
+                fill="none"
+                stroke="#a03e2d"
+                strokeWidth="2.5"
+                className="kuma-ring-animate"
+              />
+
+              {/* Terracotta Shutter Dot: Pulses at Lens Center, Snaps, Glides to Rest */}
+              <path
+                fill="#a03e2d"
+                className="kuma-dot-animate"
+                d="M830.42,597.61C819.68,597.55,812,589.81,812,579c0-10.37,8.2-18.13,19-18s18.61,8.12,18.48,18.62S841.28,597.68,830.42,597.61Z"
+              />
+            </svg>
           </div>
 
-          {/* Editorial Headline & Copy (Rata Kanan di Desktop) */}
+          {/* Editorial Headline & Copy */}
           <div className="max-w-lg space-y-4">
             <div className="inline-flex items-center gap-2 font-mono text-[10px] sm:text-[11px] font-bold tracking-[0.2em] uppercase text-[#57534E]">
               <span>24 EXPOSURES · ANALOG SOUL</span>
