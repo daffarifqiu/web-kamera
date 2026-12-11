@@ -208,14 +208,42 @@ export async function POST(
   }
 }
 
-// Endpoint untuk menghapus slot foto bila PUT R2 dari browser gagal total
+// Endpoint untuk menghapus slot foto bila PUT R2 dari browser gagal total (wajib cocok dengan sessionToken pemilik)
 export async function DELETE(req: NextRequest) {
   try {
     const supabaseAdmin = getSupabaseAdmin();
     const photoId = req.nextUrl.searchParams.get('photoId') || '';
-    if (photoId) {
-      await supabaseAdmin.from('photos').delete().eq('id', photoId);
+    const sessionToken =
+      req.nextUrl.searchParams.get('sessionToken') ||
+      req.headers.get('x-session-token') ||
+      '';
+
+    if (!photoId || !sessionToken) {
+      return NextResponse.json({ ok: false, error: 'UNAUTHORIZED' }, { status: 401 });
     }
+
+    const { data: photo } = await supabaseAdmin
+      .from('photos')
+      .select('id, guest_session_id')
+      .eq('id', photoId)
+      .maybeSingle();
+
+    if (!photo?.guest_session_id) {
+      return NextResponse.json({ ok: false, error: 'NOT_FOUND' }, { status: 404 });
+    }
+
+    const { data: guestRow } = await supabaseAdmin
+      .from('guest_sessions')
+      .select('id')
+      .eq('id', photo.guest_session_id)
+      .eq('session_token', sessionToken)
+      .maybeSingle();
+
+    if (!guestRow) {
+      return NextResponse.json({ ok: false, error: 'FORBIDDEN' }, { status: 403 });
+    }
+
+    await supabaseAdmin.from('photos').delete().eq('id', photoId);
     return NextResponse.json({ ok: true });
   } catch {
     return NextResponse.json({ ok: false }, { status: 500 });

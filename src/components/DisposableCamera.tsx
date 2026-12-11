@@ -291,11 +291,9 @@ export default function DisposableCamera({
         previewCanvas.toBlob(resolve, 'image/jpeg', 0.72)
       );
 
-      setRemainingShots((prev) => {
-        const next = Math.max(0, prev - 1);
-        onRemainingChange?.(next);
-        return next;
-      });
+      const nextShots = Math.max(0, remainingShots - 1);
+      setRemainingShots(nextShots);
+      onRemainingChange?.(nextShots);
 
       await addPhotoToQueue({
         id: crypto.randomUUID(),

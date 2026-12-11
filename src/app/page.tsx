@@ -1,6 +1,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { KumaLogo } from '@/components/KumaLogo';
+import { KumaNavbar } from '@/components/landing/KumaNavbar';
 import { KumaHeroMorph } from '@/components/landing/KumaHeroMorph';
 import { KumaTunnelSteps } from '@/components/landing/KumaTunnelSteps';
 import { KumaPricingCameraDeck } from '@/components/landing/KumaPricingCameraDeck';
@@ -8,41 +9,7 @@ import { KumaPricingCameraDeck } from '@/components/landing/KumaPricingCameraDec
 export default function HomePage() {
   return (
     <div className="min-h-screen bg-[#F7F4EF] text-[#1C1B19] selection:bg-[#B83A2D] selection:text-[#F7F4EF]">
-      {/* NAVBAR */}
-      <header className="fixed top-0 inset-x-0 z-50 bg-[#F7F4EF]/85 backdrop-blur-md border-b border-[#DFD9CE]/80">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/" className="flex items-center">
-            <KumaLogo className="h-7 w-auto" />
-          </Link>
-
-          <nav className="hidden md:flex items-center gap-7 text-xs font-mono uppercase tracking-wider text-[#57534E]">
-            <a href="#cara-kerja" className="hover:text-[#1C1B19] transition">
-              Cara Kerja
-            </a>
-            <a href="#harga" className="hover:text-[#1C1B19] transition">
-              Harga
-            </a>
-            <a href="#faq" className="hover:text-[#1C1B19] transition">
-              FAQ
-            </a>
-          </nav>
-
-          <div className="flex items-center gap-2.5">
-            <Link
-              href="/dashboard"
-              className="px-3.5 py-2 rounded-full text-xs font-semibold text-[#57534E] hover:text-[#1C1B19] transition"
-            >
-              Masuk Host
-            </Link>
-            <Link
-              href="/create"
-              className="px-4 py-2 rounded-full bg-[#1C1B19] hover:bg-[#B83A2D] text-[#F7F4EF] text-xs font-semibold transition shadow-sm"
-            >
-              Buat Event
-            </Link>
-          </div>
-        </div>
-      </header>
+      {/* NAVBAR */}<KumaNavbar />
 
       {/* MAIN CONTENT */}
       <main>

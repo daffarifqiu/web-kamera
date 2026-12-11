@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { headers } from 'next/headers';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { auth } from '@/lib/auth';
 
 function cleanEnvValue(raw?: string): string {
   return (raw || '')
@@ -16,24 +18,19 @@ function getSupabaseAdmin(): SupabaseClient {
 }
 
 async function verifyEventOwner(
-  req: NextRequest,
+  _req: NextRequest,
   slug: string,
   supabaseAdmin: SupabaseClient
 ) {
-  const authHeader = req.headers.get('authorization');
-  const token = authHeader?.replace('Bearer ', '');
-  if (!token) {
+  const session = await auth.api.getSession({
+    headers: await headers(),
+  });
+
+  if (!session?.user) {
     return { error: 'UNAUTHORIZED', status: 401 };
   }
 
-  const {
-    data: { user },
-    error: authError,
-  } = await supabaseAdmin.auth.getUser(token);
-
-  if (authError || !user) {
-    return { error: 'INVALID_TOKEN', status: 401 };
-  }
+  const user = session.user as { id: string; email: string; role?: string };
 
   const { data: event, error: eventError } = await supabaseAdmin
     .from('events')
@@ -45,7 +42,15 @@ async function verifyEventOwner(
     return { error: 'EVENT_NOT_FOUND', status: 404 };
   }
 
-  if (event.owner_id !== user.id) {
+  const adminEmails = (process.env.ADMIN_EMAILS || '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+
+  const isAdmin =
+    user.role === 'admin' || adminEmails.includes(user.email.toLowerCase());
+
+  if (event.owner_id !== user.id && !isAdmin) {
     return { error: 'FORBIDDEN_NOT_OWNER', status: 403 };
   }
 

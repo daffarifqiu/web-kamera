@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { headers } from 'next/headers';
 import { createClient } from '@supabase/supabase-js';
+import { auth } from '@/lib/auth';
 import {
   KUMA_PACKAGES,
   PackageTierId,
@@ -15,30 +17,26 @@ function cleanEnvValue(raw?: string): string {
 
 export async function POST(req: NextRequest) {
   try {
+    const session = await auth.api.getSession({
+      headers: await headers(),
+    });
+
+    if (!session?.user) {
+      return NextResponse.json({ error: 'UNAUTHORIZED' }, { status: 401 });
+    }
+
+    const user = session.user as { id: string; email: string; role?: string };
+
     const supabaseAdmin = createClient(
       cleanEnvValue(process.env.NEXT_PUBLIC_SUPABASE_URL),
       cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY)
     );
 
-    const authHeader = req.headers.get('authorization');
-    const token = authHeader?.replace('Bearer ', '');
-    if (!token) {
-      return NextResponse.json({ error: 'UNAUTHORIZED' }, { status: 401 });
-    }
-
-    const {
-      data: { user },
-      error: authError,
-    } = await supabaseAdmin.auth.getUser(token);
-
-    if (authError || !user) {
-      return NextResponse.json({ error: 'INVALID_TOKEN' }, { status: 401 });
-    }
-
     const body = await req.json();
     const slug = typeof body.slug === 'string' ? body.slug.trim() : '';
+    const incomingTier = body.packageTier || body.targetTier || '';
     const rawTier =
-      typeof body.packageTier === 'string' ? body.packageTier.trim().toLowerCase() : '';
+      typeof incomingTier === 'string' ? incomingTier.trim().toLowerCase() : '';
 
     const validTier = KUMA_PACKAGES.find((p) => p.id === rawTier);
     if (!slug || !validTier || validTier.price <= 0) {
@@ -58,7 +56,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Acara tidak ditemukan.' }, { status: 404 });
     }
 
-    if (event.owner_id !== user.id) {
+    const adminEmails = (process.env.ADMIN_EMAILS || '')
+      .split(',')
+      .map((e) => e.trim().toLowerCase())
+      .filter(Boolean);
+    const isAdmin =
+      user.role === 'admin' || adminEmails.includes(user.email.toLowerCase());
+
+    if (event.owner_id !== user.id && !isAdmin) {
       return NextResponse.json({ error: 'Akses ditolak.' }, { status: 403 });
     }
 
@@ -130,7 +135,7 @@ export async function POST(req: NextRequest) {
       });
 
       return NextResponse.json(
-        { error: midtransJson.status_message || 'Gagal membuat kode QRIS Midtrans.' },
+        { error: process.env.NODE_ENV === 'production' ? 'Gagal membuat kode QRIS. Silakan coba beberapa saat lagi.' : (midtransJson.status_message || 'Gagal membuat kode QRIS Midtrans.') },
         { status: 502 }
       );
     }
@@ -150,7 +155,7 @@ export async function POST(req: NextRequest) {
 
     if (insertPayError) {
       return NextResponse.json(
-        { error: `Gagal menyimpan catatan transaksi: ${insertPayError.message}` },
+        { error: process.env.NODE_ENV === 'production' ? 'Gagal memproses transaksi. Silakan coba lagi.' : `Gagal menyimpan catatan transaksi: ${insertPayError.message}` },
         { status: 500 }
       );
     }

@@ -106,9 +106,9 @@ export async function POST(
       guestName: photo.guest_name || 'Tamu',
       preset: photo.preset || photo.filter_used || 'ginger',
       createdAt: photo.created_at,
-      previewUrl: `/api/photos/stream?id=${photo.id}&variant=preview`,
-      originalUrl: `/api/photos/stream?id=${photo.id}&variant=original`,
-      downloadUrl: `/api/photos/stream?id=${photo.id}&variant=original&download=1`,
+      previewUrl: `/api/photos/stream?id=${photo.id}&variant=preview&st=${encodeURIComponent(sessionToken)}`,
+      originalUrl: `/api/photos/stream?id=${photo.id}&variant=original&st=${encodeURIComponent(sessionToken)}`,
+      downloadUrl: `/api/photos/stream?id=${photo.id}&variant=original&download=1&st=${encodeURIComponent(sessionToken)}`,
     }));
 
     return NextResponse.json({

@@ -77,7 +77,7 @@ export default function CaraKerjaPage() {
 
   return (
     <div
-      className={`${jakarta.className} min-h-[100svh] bg-[#F5F1EA] text-[#24231e] flex flex-col justify-between selection:bg-[#A03E2D] selection:text-[#FAF7F2]`}
+      className={`${jakarta.className} min-h-svh bg-[#F5F1EA] text-[#24231e] flex flex-col justify-between selection:bg-[#A03E2D] selection:text-[#FAF7F2]`}
     >
       {/* MINIMALIST TOP BAR */}
       <header className="w-full max-w-5xl mx-auto px-5 sm:px-8 pt-6 pb-3 flex items-center justify-between">
@@ -130,7 +130,7 @@ export default function CaraKerjaPage() {
         {/* BORDERLESS TWO-COLUMN STAGE: FLOATING OBJECT LEFT + COPY RIGHT */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-center">
           {/* LEFT COLUMN: FREE-FLOATING MOCKUP OBJECT (Zero Box, Zero Clipping) */}
-          <div className="lg:col-span-6 relative flex items-center justify-center min-h-[340px] sm:min-h-[420px]">
+          <div className="lg:col-span-6 relative flex items-center justify-center min-h-85 sm:min-h-105">
             {/* Soft Warm Ambient Glow behind Floating Object */}
             <div
               aria-hidden="true"
@@ -141,7 +141,7 @@ export default function CaraKerjaPage() {
             {current.visual === 'setup' && (
               <div
                 key="vis-setup"
-                className="relative z-10 w-full max-w-[330px] sm:max-w-[350px] rounded-[28px] bg-[#FAF7F2] border border-[#DFD9CE] p-6 shadow-[0_28px_60px_-15px_rgba(36,35,30,0.16)] space-y-5 animate-[floatIn_0.4s_cubic-bezier(0.22,1,0.36,1)]"
+                className="relative z-10 w-full max-w-82.5 sm:max-w-87.5 rounded-[28px] bg-[#FAF7F2] border border-[#DFD9CE] p-6 shadow-[0_28px_60px_-15px_rgba(36,35,30,0.16)] space-y-5 animate-[floatIn_0.4s_cubic-bezier(0.22,1,0.36,1)]"
               >
                 <div className="flex items-center justify-between">
                   <KumaLogo className="h-5 w-auto" />
@@ -182,7 +182,7 @@ export default function CaraKerjaPage() {
             {current.visual === 'qr' && (
               <div
                 key="vis-qr"
-                className="relative z-10 w-[235px] sm:w-[260px] rounded-[26px] bg-[#E4D4C0] border border-[#CEBCA4] p-6 shadow-[0_30px_60px_-15px_rgba(36,35,30,0.22)] text-center rotate-2 animate-[floatIn_0.4s_cubic-bezier(0.22,1,0.36,1)]"
+                className="relative z-10 w-58.75 sm:w-65 rounded-[26px] bg-[#E4D4C0] border border-[#CEBCA4] p-6 shadow-[0_30px_60px_-15px_rgba(36,35,30,0.22)] text-center rotate-2 animate-[floatIn_0.4s_cubic-bezier(0.22,1,0.36,1)]"
               >
                 <p className="text-[10px] font-bold tracking-widest uppercase text-[#6B665E]">
                   SCAN &amp; JEPRET
@@ -199,7 +199,7 @@ export default function CaraKerjaPage() {
                     {Array.from({ length: 25 }).map((_, qIdx) => (
                       <span
                         key={qIdx}
-                        className={`rounded-[2px] ${
+                        className={`rounded-xs ${
                           [
                             0, 1, 2, 4, 5, 7, 10, 12, 13, 15, 16, 18, 20, 21, 23, 24,
                           ].includes(qIdx)
@@ -219,7 +219,7 @@ export default function CaraKerjaPage() {
             {current.visual === 'camera' && (
               <div
                 key="vis-cam"
-                className="relative z-10 w-[205px] sm:w-[225px] aspect-[9/19] rounded-[36px] bg-[#161513] p-3 shadow-[0_34px_70px_-15px_rgba(22,21,19,0.45)] border border-white/15 flex flex-col justify-between text-[#FAF7F2] animate-[floatIn_0.4s_cubic-bezier(0.22,1,0.36,1)]"
+                className="relative z-10 w-51.25 sm:w-56.25 aspect-9/19 rounded-[36px] bg-[#161513] p-3 shadow-[0_34px_70px_-15px_rgba(22,21,19,0.45)] border border-white/15 flex flex-col justify-between text-[#FAF7F2] animate-[floatIn_0.4s_cubic-bezier(0.22,1,0.36,1)]"
               >
                 <div className="flex flex-col items-center gap-1 pt-0.5">
                   <div className="w-14 h-3 rounded-full bg-black border border-white/10" />
@@ -258,7 +258,7 @@ export default function CaraKerjaPage() {
             {current.visual === 'vault' && (
               <div
                 key="vis-vault"
-                className="relative z-10 w-full max-w-[340px] sm:max-w-[360px] rounded-[28px] bg-[#FAF7F2] border border-[#DFD9CE] p-5 shadow-[0_28px_60px_-15px_rgba(36,35,30,0.16)] space-y-4 animate-[floatIn_0.4s_cubic-bezier(0.22,1,0.36,1)]"
+                className="relative z-10 w-full max-w-85 sm:max-w-90 rounded-[28px] bg-[#FAF7F2] border border-[#DFD9CE] p-5 shadow-[0_28px_60px_-15px_rgba(36,35,30,0.16)] space-y-4 animate-[floatIn_0.4s_cubic-bezier(0.22,1,0.36,1)]"
               >
                 <div className="flex items-center justify-between">
                   <div>

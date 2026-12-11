@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { headers } from 'next/headers';
 import { createClient } from '@supabase/supabase-js';
+import { auth } from '@/lib/auth';
 import { getPackageById } from '@/lib/packages';
 
 function cleanEnvValue(raw?: string): string {
@@ -22,27 +24,40 @@ function sanitizeSlug(raw: string): string {
 
 export async function POST(req: NextRequest) {
   try {
+    const reqHeaders = await headers();
+    const session = await auth.api.getSession({ headers: reqHeaders });
+
+    if (!session?.user) {
+      return NextResponse.json(
+        { error: 'Sesi login tidak ditemukan. Silakan masuk terlebih dahulu.' },
+        { status: 401 }
+      );
+    }
+
+    const user = session.user as { id: string; email: string; emailVerified?: boolean };
+    if (!user.emailVerified) {
+      return NextResponse.json(
+        { error: 'Email akun belum diverifikasi. Cek kotak masuk emailmu terlebih dahulu.' },
+        { status: 403 }
+      );
+    }
+
     const supabaseUrl = cleanEnvValue(process.env.NEXT_PUBLIC_SUPABASE_URL);
-    const anonKey = cleanEnvValue(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
     const serviceRoleKey = cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY);
 
-    if (!supabaseUrl || !serviceRoleKey || !anonKey) {
+    if (!supabaseUrl || !serviceRoleKey) {
       return NextResponse.json(
-        { error: 'Konfigurasi Supabase belum lengkap di server.' },
+        { error: 'Konfigurasi database belum lengkap di server.' },
         { status: 500 }
       );
     }
 
     const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey);
-    const supabasePublic = createClient(supabaseUrl, anonKey);
 
     const body = await req.json();
     const rawTitle = typeof body.title === 'string' ? body.title.trim() : '';
     const rawSlug = typeof body.slug === 'string' ? body.slug : rawTitle;
     const eventDate = typeof body.eventDate === 'string' ? body.eventDate.trim() : '';
-    const cleanEmail =
-      typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
-    const password = typeof body.password === 'string' ? body.password : '';
 
     const eventCategory =
       typeof body.eventCategory === 'string' && body.eventCategory.trim()
@@ -96,20 +111,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!cleanEmail || !cleanEmail.includes('@')) {
-      return NextResponse.json(
-        { error: 'Masukkan alamat email host yang valid.' },
-        { status: 400 }
-      );
-    }
-
-    if (password.length < 6) {
-      return NextResponse.json(
-        { error: 'Password minimal 6 karakter.' },
-        { status: 400 }
-      );
-    }
-
     const { data: existingEvent } = await supabaseAdmin
       .from('events')
       .select('id')
@@ -123,68 +124,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    let ownerId: string | null = null;
-    const { data: createdUser, error: createUserError } =
-      await supabaseAdmin.auth.admin.createUser({
-        email: cleanEmail,
-        password,
-        email_confirm: true,
-      });
-
-    if (createdUser?.user) {
-      ownerId = createdUser.user.id;
-    } else if (createUserError) {
-      const msg = createUserError.message.toLowerCase();
-      if (msg.includes('already') || msg.includes('registered') || msg.includes('exists')) {
-        const { data: signInData, error: signInError } =
-          await supabasePublic.auth.signInWithPassword({
-            email: cleanEmail,
-            password,
-          });
-
-        if (signInError || !signInData.user) {
-          return NextResponse.json(
-            {
-              error:
-                'Email ini sudah terdaftar. Gunakan password yang sesuai untuk membuat acara baru.',
-            },
-            { status: 401 }
-          );
-        }
-        ownerId = signInData.user.id;
-      } else {
-        return NextResponse.json(
-          { error: `Gagal membuat akun: ${createUserError.message}` },
-          { status: 500 }
-        );
-      }
-    }
-
-    if (!ownerId) {
-      return NextResponse.json(
-        { error: 'Gagal memverifikasi akun pemilik acara.' },
-        { status: 500 }
-      );
-    }
-
-    // Dapatkan access_token sesi agar wizard bisa langsung membuka checkout QRIS jika user memilih bayar
-    const { data: sessionLogin } = await supabasePublic.auth.signInWithPassword({
-      email: cleanEmail,
-      password,
-    });
-    const accessToken = sessionLogin?.session?.access_token || null;
-
     const parsedDate = eventDate ? Date.parse(eventDate) : Date.now();
     const baseTimestamp = Number.isNaN(parsedDate)
       ? Date.now()
       : Math.max(Date.now(), parsedDate);
-    // Semua acara dibuat mulai sebagai trial_5 aktif terlebih dahulu; jika user bayar QRIS di langkah 10, webhook/checkout akan otomatis upgrade ke paket pilihan
     const expiresAt = new Date(baseTimestamp + 30 * 24 * 60 * 60 * 1000).toISOString();
 
     const { data: newEvent, error: insertError } = await supabaseAdmin
       .from('events')
       .insert({
-        owner_id: ownerId,
+        owner_id: user.id,
+        owner_email: user.email.toLowerCase(),
         slug: cleanSlug,
         title: rawTitle,
         event_date: eventDate || new Date().toISOString().slice(0, 10),
@@ -207,7 +157,7 @@ export async function POST(req: NextRequest) {
 
     if (insertError || !newEvent) {
       return NextResponse.json(
-        { error: `Gagal menyimpan data acara: ${insertError?.message || 'unknown'}` },
+        { error: process.env.NODE_ENV === 'production' ? 'Gagal menyimpan data acara. Silakan coba lagi.' : `Gagal menyimpan data acara: ${insertError?.message || 'unknown'}` },
         { status: 500 }
       );
     }
@@ -218,7 +168,8 @@ export async function POST(req: NextRequest) {
       message: `Roll baru dibuat via wizard: ${newEvent.title} (/e/${newEvent.slug}) - target ${targetPkg.id}`,
       metadata: {
         event_id: newEvent.id,
-        owner_email: cleanEmail,
+        owner_id: user.id,
+        owner_email: user.email,
         event_category: eventCategory,
         requested_tier: targetPkg.id,
       },
@@ -228,10 +179,10 @@ export async function POST(req: NextRequest) {
       ok: true,
       slug: newEvent.slug,
       title: newEvent.title,
-      accessToken,
+      authenticated: true,
     });
   } catch (err) {
-    const detail = err instanceof Error ? err.message : 'Unknown error';
+    const detail = process.env.NODE_ENV === 'production' ? 'Terjadi gangguan pada server.' : (err instanceof Error ? err.message : 'Unknown error');
     return NextResponse.json(
       { error: `Terjadi kesalahan pada server: ${detail}` },
       { status: 500 }

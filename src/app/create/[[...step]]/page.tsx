@@ -4,6 +4,8 @@ import React, { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { KUMA_PACKAGES, PackageTierId } from '@/lib/packages';
+import { useSession } from '@/lib/auth-client';
+import { KumaGuestCheckout } from '@/components/create/KumaGuestCheckout';
 
 const STEP_ORDER = [
   { key: 'category', path: '/create', label: 'Kategori' },
@@ -16,6 +18,7 @@ const STEP_ORDER = [
   { key: 'likes', path: '/create/likes', label: 'Apresiasi' },
   { key: 'dates', path: '/create/dates', label: 'Tanggal' },
   { key: 'guests', path: '/create/guests', label: 'Jumlah Tamu' },
+  { key: 'checkout', path: '/create/checkout', label: 'Checkout' },
 ] as const;
 
 interface WizardState {
@@ -281,7 +284,26 @@ function KumaCreateWizardContent() {
   );
   const currentStep = STEP_ORDER[currentStepIndex];
 
+  const { data: sessionData, isPending: isSessionPending } = useSession();
   const [form, setForm] = useState<WizardState>(DEFAULT_WIZARD_STATE);
+
+  useEffect(() => {
+    if (isSessionPending) return;
+    if (!sessionData?.user) {
+      // Guest builder diizinkan tanpa login di awal
+      return;
+    }
+    const u = sessionData.user as { email: string; name?: string; emailVerified?: boolean };
+    if (!u.emailVerified) {
+      // Verifikasi ditangani di checkout
+      return;
+    }
+    setForm((prev) => ({
+      ...prev,
+      email: u.email,
+      title: prev.title || (u.name ? `Acara ${u.name}` : ''),
+    }));
+  }, [sessionData, isSessionPending, router]);
   const [hydrated, setHydrated] = useState<boolean>(false);
   const [slugTouched, setSlugTouched] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -348,14 +370,8 @@ function KumaCreateWizardContent() {
         setErrorMsg('Link acara minimal 3 karakter huruf atau angka.');
         return;
       }
-      if (!form.email.includes('@')) {
-        setErrorMsg('Masukkan alamat email host yang valid.');
-        return;
-      }
-      if (form.password.length < 6) {
-        setErrorMsg('Password akun host minimal 6 karakter.');
-        return;
-      }
+      
+      
     }
     goToStep(currentStepIndex + 1);
   };
@@ -363,8 +379,8 @@ function KumaCreateWizardContent() {
   const handleFinalize = async (mode: 'trial' | 'paid') => {
     setErrorMsg(null);
 
-    if (form.title.trim().length < 3 || !form.email.includes('@') || form.password.length < 6) {
-      setErrorMsg('Data nama acara, email, atau password belum lengkap. Kembali ke langkah 2.');
+    if (form.title.trim().length < 3) {
+      setErrorMsg('Nama acara minimal 3 karakter. Kembali ke langkah 2 untuk melengkapinya.');
       return;
     }
 
@@ -422,7 +438,7 @@ function KumaCreateWizardContent() {
         },
         body: JSON.stringify({
           slug: createJson.slug,
-          targetTier: activePaidPkg.id,
+          packageTier: activePaidPkg.id,
         }),
       });
 
@@ -452,6 +468,32 @@ function KumaCreateWizardContent() {
 
   const progressPct = Math.round(((currentStepIndex + 1) / STEP_ORDER.length) * 100);
 
+  if (currentStep.key === 'checkout') {
+    return (
+      <KumaGuestCheckout
+        draft={{
+          eventCategory: form.eventCategory,
+          title: form.title,
+          slug: form.slug,
+          email: form.email,
+          lockedPreset: form.lockedPreset,
+          revealMode: form.revealMode,
+          revealAt: form.revealAt,
+          tableCardLabel: form.tableCardLabel,
+          tableCardMessage: form.tableCardMessage,
+          tableCardTheme: form.tableCardTheme,
+          frameTheme: form.frameTheme,
+          guestGalleryMode: form.guestGalleryMode,
+          eventDate: form.eventDate,
+          selectedTier: form.selectedTier,
+        }}
+        sessionEmail={sessionData?.user?.email}
+        onUpdateTier={(tier) => setForm((prev) => ({ ...prev, selectedTier: tier }))}
+        onUpdateEmail={(emailVal) => setForm((prev) => ({ ...prev, email: emailVal }))}
+        onBack={() => router.push('/create/guests')}
+      />
+    );
+  }
   return (
     <main className="min-h-screen bg-[#F7F4EF] text-[#1C1B19] flex flex-col">
       <style>{`
@@ -576,7 +618,7 @@ function KumaCreateWizardContent() {
                         </span>
                         {active && (
                           <span className="w-5 h-5 rounded-full bg-[#B83A2D] text-white text-[10px] flex items-center justify-center font-bold">
-                            ✓
+                            âœ“
                           </span>
                         )}
                       </div>
@@ -614,113 +656,116 @@ function KumaCreateWizardContent() {
           </div>
         )}
 
-        {/* LANGKAH 2: NAMA & AKUN HOST (/create/name) */}
+        {/* LANGKAH 2: IDENTITAS ACARA (/create/name) */}
         {currentStep.key === 'name' && (
-          <div className="space-y-6">
-            <div>
+          <div className="space-y-8">
+            <div className="max-w-xl">
               <span className="font-mono text-[11px] uppercase tracking-widest text-[#B83A2D] font-bold">
-                02 · IDENTITAS ROLL & HOST
+                02 · IDENTITAS ACARA
               </span>
-              <h1 className="font-serif text-3xl sm:text-4xl mt-1">
-                Beri nama acara & buat akses Host
+              <h1 className="font-serif text-3xl sm:text-4xl mt-1.5 leading-tight">
+                Beri nama acara & tautan kamera
               </h1>
-              <p className="text-xs sm:text-sm text-[#57534E] mt-1.5">
-                Link kamera dibagikan ke tamu lewat QR Code, sedangkan email & password digunakan untuk membuka Kuma Vault.
+              <p className="text-xs sm:text-sm text-[#57534E] mt-2 leading-relaxed">
+                Tautan ini akan menjadi alamat ruang kamera tamu yang dibuka saat mereka memindai QR Code di meja acaramu.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-              <div className="lg:col-span-7 bg-[#EFECE6] border border-[#DFD9CE] rounded-3xl p-5 sm:p-6 space-y-4">
-                <div>
-                  <label className="text-xs font-semibold block mb-1.5">
-                    Nama Acara / Pasangan
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Contoh: Pernikahan Daffa & Intan"
-                    value={form.title}
-                    onChange={(e) => {
-                      const nextTitle = e.target.value;
-                      setForm((prev) => ({
-                        ...prev,
-                        title: nextTitle,
-                        slug: slugTouched ? prev.slug : slugify(nextTitle),
-                      }));
-                    }}
-                    className="w-full px-4 py-3 rounded-xl bg-[#F7F4EF] border border-[#DFD9CE] focus:border-[#B83A2D] text-sm outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-xs font-semibold block mb-1.5">
-                    Link Kamera Tamu
-                  </label>
-                  <div className="flex items-center bg-[#F7F4EF] border border-[#DFD9CE] rounded-xl px-3.5 py-2.5">
-                    <span className="font-mono text-xs text-[#57534E] shrink-0">
-                      kuma.id/e/
-                    </span>
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+              {/* Form Kiri */}
+              <div className="lg:col-span-7 bg-[#EFECE6] border border-[#DFD9CE] rounded-3xl p-6 sm:p-7 flex flex-col justify-between space-y-5">
+                <div className="space-y-5">
+                  <div>
+                    <label className="text-xs font-bold tracking-wide text-[#1C1B19] block mb-2">
+                      Nama Acara atau Pasangan
+                    </label>
                     <input
                       type="text"
-                      placeholder="daffa-intan"
-                      value={form.slug}
+                      placeholder="Contoh: Pernikahan Daffa & Hani"
+                      value={form.title}
                       onChange={(e) => {
-                        setSlugTouched(true);
-                        setForm((prev) => ({ ...prev, slug: slugify(e.target.value) }));
+                        const nextTitle = e.target.value;
+                        setForm((prev) => ({
+                          ...prev,
+                          title: nextTitle,
+                          slug: slugTouched ? prev.slug : slugify(nextTitle),
+                        }));
                       }}
-                      className="w-full bg-transparent font-mono text-xs font-semibold text-[#1C1B19] outline-none ml-1"
+                      className="w-full px-4 py-3.5 rounded-2xl bg-[#F7F4EF] border border-[#DFD9CE] focus:border-[#1C1B19] text-sm font-medium outline-none transition"
                     />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-2">
+                      <label className="text-xs font-bold tracking-wide text-[#1C1B19]">
+                        Tautan Kamera Tamu
+                      </label>
+                      <span className="font-mono text-[10px] text-[#78716C]">
+                        Dapat diubah kapan saja
+                      </span>
+                    </div>
+                    <div className="flex items-center bg-[#F7F4EF] border border-[#DFD9CE] focus-within:border-[#1C1B19] rounded-2xl px-4 py-3.5 transition">
+                      <span className="font-mono text-xs text-[#78716C] shrink-0 select-none">
+                        kuma.id/e/
+                      </span>
+                      <input
+                        type="text"
+                        placeholder="daffa-hani"
+                        value={form.slug}
+                        onChange={(e) => {
+                          setSlugTouched(true);
+                          setForm((prev) => ({ ...prev, slug: slugify(e.target.value) }));
+                        }}
+                        className="w-full bg-transparent font-mono text-xs sm:text-sm font-bold text-[#1C1B19] outline-none ml-1"
+                      />
+                    </div>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[#DFD9CE]">
-                  <div>
-                    <label className="text-xs font-semibold block mb-1.5">
-                      Email Host
-                    </label>
-                    <input
-                      type="email"
-                      placeholder="nama@email.com"
-                      value={form.email}
-                      onChange={(e) =>
-                        setForm((prev) => ({ ...prev, email: e.target.value }))
-                      }
-                      className="w-full px-4 py-3 rounded-xl bg-[#F7F4EF] border border-[#DFD9CE] focus:border-[#B83A2D] text-xs outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs font-semibold block mb-1.5">
-                      Password Dashboard (min. 6)
-                    </label>
-                    <input
-                      type="password"
-                      placeholder="••••••••"
-                      value={form.password}
-                      onChange={(e) =>
-                        setForm((prev) => ({ ...prev, password: e.target.value }))
-                      }
-                      className="w-full px-4 py-3 rounded-xl bg-[#F7F4EF] border border-[#DFD9CE] focus:border-[#B83A2D] text-xs outline-none"
-                    />
-                  </div>
-                </div>
+                <p className="text-[11px] text-[#78716C] pt-2 border-t border-[#DFD9CE]/80">
+                  Belum perlu membuat akun—pengaturanmu tersimpan otomatis hingga tahap ringkasan akhir.
+                </p>
               </div>
 
-              {/* Live Preview Header Kamera Tamu */}
-              <div className="lg:col-span-5 bg-[#1C1B19] text-[#F7F4EF] rounded-3xl p-5 space-y-3 shadow-lg">
-                <span className="font-mono text-[10px] text-[#B83A2D] uppercase tracking-widest">
-                  PRATINJAU LAYAR TAMU
-                </span>
-                <div className="bg-[#2B2926] rounded-2xl p-4 space-y-2 border border-white/10">
-                  <div className="flex items-center justify-between text-[10px] font-mono text-[#A8A29E]">
-                    <span>kuma.</span>
-                    <span>24 / 24 EXP</span>
-                  </div>
-                  <p className="font-serif text-xl text-[#F7F4EF]">
-                    {form.title.trim() || 'Nama Acara Kamu'}
-                  </p>
-                  <p className="font-mono text-[11px] text-amber-300/90">
-                    /e/{slugify(form.slug || form.title) || 'nama-acara'}
-                  </p>
+              {/* Pratinjau Layar Tamu (Kanan) */}
+              <div className="lg:col-span-5 bg-[#1C1B19] text-[#F7F4EF] rounded-3xl p-6 flex flex-col justify-between shadow-xl border border-white/10">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-[10px] text-[#E07A5F] uppercase tracking-widest font-semibold">
+                    PRATINJAU KAMERA TAMU
+                  </span>
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
                 </div>
+
+                <div className="my-5 bg-[#262421] rounded-2xl p-5 border border-white/10 space-y-4">
+                  <div className="flex items-center justify-between text-[10px] font-mono text-[#A8A29E]">
+                    <span className="font-bold text-[#F7F4EF]">kuma.</span>
+                    <span className="px-2 py-0.5 rounded-full bg-white/10 text-[#F7F4EF]">
+                      24 / 24 EXP
+                    </span>
+                  </div>
+
+                  <div className="space-y-1 pt-1">
+                    <p className="font-mono text-[9px] uppercase tracking-widest text-[#A8A29E]">
+                      {form.tableCardLabel || 'THE WEDDING OF'}
+                    </p>
+                    <p className="font-serif text-2xl text-[#F7F4EF] leading-snug break-words">
+                      {form.title.trim() || 'Nama Acara Kamu'}
+                    </p>
+                  </div>
+
+                  <div className="pt-3 border-t border-white/10 flex items-center justify-between font-mono text-[11px]">
+                    <span className="text-amber-300/90 truncate">
+                      kuma.id/e/{slugify(form.slug || form.title) || 'nama-acara'}
+                    </span>
+                    <span className="text-[10px] text-[#A8A29E] shrink-0 ml-2">
+                      35mm
+                    </span>
+                  </div>
+                </div>
+
+                <p className="text-[11px] text-[#A8A29E] leading-relaxed">
+                  Tampilan header yang langsung dilihat tamu saat memindai QR Code.
+                </p>
               </div>
             </div>
           </div>
@@ -1198,7 +1243,7 @@ function KumaCreateWizardContent() {
               {[
                 {
                   val: true,
-                  title: 'Aktifkan Tombol Suka (♥)',
+                  title: 'Aktifkan Tombol Suka (â™¥)',
                   desc: 'Tamu dapat memberi tanda favorit pada momen terbaik di Vault.',
                 },
                 {
@@ -1244,7 +1289,7 @@ function KumaCreateWizardContent() {
                       : 'bg-[#F7F4EF] text-[#1C1B19] border border-[#DFD9CE]'
                   }`}
                 >
-                  {sampleLiked ? '♥ 18 Suka' : '♡ 17 Suka'}
+                  {sampleLiked ? 'â™¥ 18 Suka' : 'â™¡ 17 Suka'}
                 </button>
               </div>
             )}

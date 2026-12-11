@@ -3,29 +3,15 @@
 import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { createClient, Session } from '@supabase/supabase-js';
+import { useRouter } from 'next/navigation';
 import JSZip from 'jszip';
+import { useSession, signIn, signOut } from '@/lib/auth-client';
 import {
   KUMA_PACKAGES,
   PackageTierId,
   calculateUpgradeDifference,
   getPackageById,
 } from '@/lib/packages';
-
-let cachedSupabase: ReturnType<typeof createClient> | null = null;
-function getSupabase() {
-  if (!cachedSupabase) {
-    const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co')
-      .trim()
-      .replace(/^["']+|["']+$/g, '')
-      .replace(/\/+$/, '');
-    const key = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder-key')
-      .trim()
-      .replace(/^["']+|["']+$/g, '');
-    cachedSupabase = createClient(url, key);
-  }
-  return cachedSupabase;
-}
 
 interface PhotoItem {
   id: string;
@@ -89,11 +75,11 @@ function formatRupiah(amount: number): string {
 }
 
 function HostDashboardContent() {
+  const router = useRouter();
   const params = useParams<{ slug: string }>();
   const slug = Array.isArray(params?.slug) ? params.slug[0] : params?.slug;
 
-  const [session, setSession] = useState<Session | null>(null);
-  const [authLoading, setAuthLoading] = useState<boolean>(true);
+  const { data: session, isPending: authLoading } = useSession();
   const [email, setEmail] = useState<string>('');
   const [password, setPassword] = useState<string>('');
   const [loginError, setLoginError] = useState<string | null>(null);
@@ -142,27 +128,7 @@ function HostDashboardContent() {
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [qrisSession, setQrisSession] = useState<QrisCheckoutSession | null>(null);
 
-  useEffect(() => {
-    const supabase = getSupabase();
-    let mounted = true;
 
-    supabase.auth.getSession().then(({ data }) => {
-      if (!mounted) return;
-      setSession(data.session);
-      setAuthLoading(false);
-    });
-
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      if (!mounted) return;
-      setSession(nextSession);
-      setAuthLoading(false);
-    });
-
-    return () => {
-      mounted = false;
-      listener.subscription.unsubscribe();
-    };
-  }, []);
 
   const syncFormFromEvent = (ev: DashboardResponse['event']) => {
     setTitleInput(ev.title || '');
@@ -181,11 +147,10 @@ function HostDashboardContent() {
   };
 
   const fetchDashboard = useCallback(
-    async (accessToken: string): Promise<GalleryFetchResult> => {
+    async (): Promise<GalleryFetchResult> => {
       if (!slug) return { ok: false, error: 'Slug acara tidak valid.' };
 
       const res = await fetch(`/api/dashboard/events/${slug}/photos`, {
-        headers: { Authorization: `Bearer ${accessToken}` },
         cache: 'no-store',
       });
 
@@ -209,13 +174,13 @@ function HostDashboardContent() {
   );
 
   useEffect(() => {
-    if (!session?.access_token || !slug) return;
+    if (!session?.user || !slug) return;
     let active = true;
 
     const runLoad = async () => {
       setLoadingData(true);
       setAccessError(null);
-      const result = await fetchDashboard(session.access_token);
+      const result = await fetchDashboard();
       if (!active) return;
 
       if (result.ok) {
@@ -237,12 +202,12 @@ function HostDashboardContent() {
     return () => {
       active = false;
     };
-  }, [session?.access_token, slug, fetchDashboard]);
+  }, [session?.user, slug, fetchDashboard]);
 
   const refreshDashboard = async () => {
-    if (!session?.access_token) return;
+    if (!session?.user) return;
     setLoadingData(true);
-    const result = await fetchDashboard(session.access_token);
+    const result = await fetchDashboard();
     if (result.ok) {
       setDashboardData(result.data);
       syncFormFromEvent(result.data.event);
@@ -259,12 +224,14 @@ function HostDashboardContent() {
     setSubmittingLogin(true);
 
     try {
-      const { error } = await getSupabase().auth.signInWithPassword({
-        email: email.trim(),
+      const res = await signIn.email({
+        email: email.trim().toLowerCase(),
         password,
       });
-      if (error) {
+      if (res?.error) {
         setLoginError('Email atau password tidak sesuai.');
+      } else {
+        router.refresh();
       }
     } catch {
       setLoginError('Terjadi gangguan jaringan saat login.');
@@ -274,13 +241,14 @@ function HostDashboardContent() {
   };
 
   const handleLogout = async () => {
-    await getSupabase().auth.signOut();
+    await signOut();
     setDashboardData(null);
     setAccessError(null);
+    router.push('/login');
   };
 
   const handleToggleVaultLock = async () => {
-    if (!session?.access_token || !slug || !dashboardData) return;
+    if (!session?.user || !slug || !dashboardData) return;
     const currentlyLocked = dashboardData.event.reveal_mode === 'locked';
     const nextMode = currentlyLocked ? 'live' : 'locked';
 
@@ -290,7 +258,6 @@ function HostDashboardContent() {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${session.access_token}`,
         },
         body: JSON.stringify({ revealMode: nextMode }),
       });
@@ -304,7 +271,7 @@ function HostDashboardContent() {
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!session?.access_token || !slug) return;
+    if (!session?.user || !slug) return;
     setSavingSettings(true);
     setSettingsSavedMsg(null);
 
@@ -313,7 +280,6 @@ function HostDashboardContent() {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${session.access_token}`,
         },
         body: JSON.stringify({
           title: titleInput,
@@ -339,7 +305,7 @@ function HostDashboardContent() {
 
   const handleSaveTableCard = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!session?.access_token || !slug) return;
+    if (!session?.user || !slug) return;
     setSavingTableCard(true);
     setTableCardSavedMsg(null);
 
@@ -348,7 +314,6 @@ function HostDashboardContent() {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${session.access_token}`,
         },
         body: JSON.stringify({
           tableCardLabel: tableLabelInput,
@@ -367,14 +332,13 @@ function HostDashboardContent() {
   };
 
   const handleTogglePhotoHidden = async (photo: PhotoItem) => {
-    if (!session?.access_token || !slug) return;
+    if (!session?.user || !slug) return;
     setTogglingPhotoId(photo.id);
     try {
       const res = await fetch(`/api/dashboard/events/${slug}/photos`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${session.access_token}`,
         },
         body: JSON.stringify({
           photoId: photo.id,
@@ -458,7 +422,7 @@ function HostDashboardContent() {
   };
 
   const handleStartQrisUpgrade = async () => {
-    if (!session?.access_token || !slug) return;
+    if (!session?.user || !slug) return;
     setIsCreatingQris(true);
     setCheckoutError(null);
 
@@ -467,7 +431,6 @@ function HostDashboardContent() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${session.access_token}`,
         },
         body: JSON.stringify({
           slug,
@@ -513,8 +476,19 @@ function HostDashboardContent() {
     );
   }
 
-  // Layar Login Host
+  // Arahkan ke halaman login Better Auth jika belum ada sesi aktif
   if (!session) {
+    if (typeof window !== 'undefined') {
+      router.replace(`/login?next=/dashboard/${slug || ''}`);
+    }
+    return (
+      <main className="min-h-screen bg-[#F7F4EF] text-[#1C1B19] flex items-center justify-center">
+        <p className="text-xs font-mono text-[#57534E]">Mengalihkan ke halaman masuk...</p>
+      </main>
+    );
+  }
+
+  if (false) {
     return (
       <main className="min-h-screen bg-[#F7F4EF] text-[#1C1B19] flex items-center justify-center p-4">
         <form
@@ -634,6 +608,14 @@ function HostDashboardContent() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {(session.user as { role?: string }).role === 'admin' && (
+              <Link
+                href="/kuma-ops-94x7"
+                className="px-3.5 py-2 rounded-full bg-[#1C1B19] hover:bg-[#A03E2D] text-[#F7F4EF] font-semibold text-xs transition shadow-sm"
+              >
+                Founder HQ →
+              </Link>
+            )}
             <button
               type="button"
               onClick={() => {
