@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { KumaLogo } from '@/components/KumaLogo';
 import { KumaNavbar } from '@/components/landing/KumaNavbar';
 import { KumaHeroMorph } from '@/components/landing/KumaHeroMorph';
-import { KumaTunnelSteps } from '@/components/landing/KumaTunnelSteps';
+import { KumaHowItWorksCards } from '@/components/landing/KumaHowItWorksCards';
 import { KumaPricingCameraDeck } from '@/components/landing/KumaPricingCameraDeck';
 
 export default function HomePage() {
@@ -14,7 +14,7 @@ export default function HomePage() {
       {/* MAIN CONTENT */}
       <main>
         <KumaHeroMorph />
-        <KumaTunnelSteps />
+        <KumaHowItWorksCards />
         <KumaPricingCameraDeck />
 
         {/* FAQ RINGKAS */}

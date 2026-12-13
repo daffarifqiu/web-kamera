@@ -1,10 +1,9 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { KumaLogo } from '@/components/KumaLogo';
-import { signIn } from '@/lib/auth-client';
 import { KUMA_PACKAGES, PackageTierId } from '@/lib/packages';
 
 export interface CheckoutWizardDraft {
@@ -43,7 +42,7 @@ function formatRupiah(val: number): string {
 }
 
 function formatDateID(iso?: string): string {
-  if (!iso) return 'Tanggal Belum Diatur';
+  if (!iso) return 'Fleksibel';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleDateString('id-ID', {
@@ -52,6 +51,16 @@ function formatDateID(iso?: string): string {
     year: 'numeric',
   });
 }
+
+const PRESET_LABEL_MAP: Record<string, string> = {
+  '': 'Multi-Film (Bebas Pilih)',
+  classic_chrome: 'Classic Chrome',
+  classic_neg: 'Classic Neg',
+  provia: 'Provia / Standard',
+  velvia: 'Velvia / Vivid',
+  nostalgic_neg: 'Nostalgic Neg',
+  acros: 'Acros Monochrome',
+};
 
 export function KumaGuestCheckout({
   draft,
@@ -77,63 +86,34 @@ export function KumaGuestCheckout({
 
   const [planChoice, setPlanChoice] = useState<PlanChoice>('standard');
   const [emailInput, setEmailInput] = useState(sessionEmail || draft.email || '');
-  const [showGuestPicker, setShowGuestPicker] = useState(false);
-
-  // Countdown Early Bird 30 Menit
-  const [secondsLeft, setSecondsLeft] = useState(29 * 60 + 45);
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  const timerLabel = useMemo(() => {
-    const mins = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
-    const secs = String(secondsLeft % 60).padStart(2, '0');
-    return `${mins}:${secs}`;
-  }, [secondsLeft]);
-
-  useEffect(() => {
-    if (sessionEmail && !emailInput) {
-      setEmailInput(sessionEmail);
-    }
-  }, [sessionEmail, emailInput]);
+  const [showTierDropdown, setShowTierDropdown] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [qrisModal, setQrisModal] = useState<{
+    orderId: string;
+    packageName: string;
+    amount: number;
+    qrImageUrl: string | null;
+    slug: string;
+  } | null>(null);
 
   const standardPrice = activePkg.price;
-  const standardOriginal =
-    activePkg.originalPrice || Math.round(standardPrice * 1.25);
+  const unlimitedPrice = Math.round(activePkg.price * 1.35);
 
-  const unlimitedPrice = Math.round(standardPrice * 1.35);
-  const unlimitedOriginal = Math.round(unlimitedPrice * 1.25);
-
-  const payableAmount =
+  const finalAmount =
     planChoice === 'trial'
       ? 0
       : planChoice === 'unlimited'
       ? unlimitedPrice
       : standardPrice;
 
-  const [submitting, setSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [quickLoginModal, setQuickLoginModal] = useState<{ slug: string; email: string } | null>(null);
-  const [quickPassword, setQuickPassword] = useState('');
-  const [quickLoginErr, setQuickLoginErr] = useState<string | null>(null);
-  const [quickLoginLoading, setQuickLoginLoading] = useState(false);
-  const [qrisModal, setQrisModal] = useState<{
-    slug: string;
-    packageName: string;
-    amount: number;
-    qrImageUrl: string | null;
-  } | null>(null);
-
-  const handleActivate = async (e: React.FormEvent) => {
+  const handleConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
 
     const cleanEmail = emailInput.trim().toLowerCase();
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setErrorMsg('Email wajib diisi untuk tanda terima & tautan akses Kuma Vault.');
+      setErrorMsg('Masukkan alamat email aktif untuk menerima link Dashboard & Galeri Kuma.');
       return;
     }
 
@@ -145,501 +125,380 @@ export function KumaGuestCheckout({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ...draft,
-          email: cleanEmail,
           mode: planChoice === 'trial' ? 'trial' : 'paid',
           unlimitedShots: planChoice === 'unlimited',
+          email: cleanEmail,
+          title: draft.title || 'Acara Spesial Kami',
+          slug: draft.slug,
+          eventCategory: draft.eventCategory,
+          eventDate: draft.eventDate,
+          revealMode: draft.revealMode,
+          revealAt: draft.revealAt,
+          lockedPreset: draft.lockedPreset,
+          frameTheme: draft.frameTheme,
+          guestGalleryMode: draft.guestGalleryMode,
+          tableCardLabel: draft.tableCardLabel,
+          tableCardMessage: draft.tableCardMessage,
           selectedTier: activePkg.id,
         }),
       });
 
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        setErrorMsg(data.error || 'Gagal mengaktifkan ruang acara.');
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        setErrorMsg(json.error || 'Gagal mengaktifkan ruang acara.');
         setSubmitting(false);
         return;
       }
 
-      if (data.mode === 'trial') {
-        window.location.assign(`/dashboard/${data.slug}`);
+      if (json.mode === 'trial') {
+        if (json.canEnterDashboardDirectly) {
+          router.push(`/dashboard/${json.slug}`);
+        } else {
+          router.push(`/login?next=/dashboard/${json.slug}`);
+        }
         return;
       }
 
       setQrisModal({
-        slug: data.slug,
-        packageName: data.packageName,
-        amount: data.amount,
-        qrImageUrl: data.qrImageUrl || null,
+        orderId: json.orderId,
+        packageName: json.packageName,
+        amount: json.amount,
+        qrImageUrl: json.qrImageUrl,
+        slug: json.slug,
       });
       setSubmitting(false);
     } catch {
-      setErrorMsg('Terjadi gangguan koneksi. Silakan coba beberapa saat lagi.');
+      setErrorMsg('Gangguan jaringan. Silakan coba lagi.');
       setSubmitting(false);
     }
   };
 
-  const guestDisplay =
-    activePkg.maxGuests >= 999999
-      ? 'Unlimited tamu'
-      : `${activePkg.maxGuests} tamu`;
-
-  const totalShotsDisplay =
-    activePkg.maxGuests >= 999999 || planChoice === 'unlimited'
-      ? 'Foto tanpa batas'
-      : `${(activePkg.maxGuests * 24).toLocaleString('id-ID')} foto`;
-
   return (
-    <div className="min-h-screen bg-gradient-to-b from-[#EDE7DC] via-[#F7F4EF] to-[#EFECE4] text-[#1C1B19]">
-      {/* Top Bar */}
-      <header className="max-w-6xl mx-auto px-4 sm:px-6 pt-5 pb-3 flex items-center justify-between">
-        <button
-          type="button"
-          onClick={onBack}
-          className="w-10 h-10 rounded-full bg-white/90 border border-[#DCD4C0] flex items-center justify-center text-sm font-bold hover:bg-white transition cursor-pointer shadow-xs"
-          aria-label="Kembali ke langkah sebelumnya"
-        >
-          ←
-        </button>
+    <div className="min-h-screen bg-gradient-to-b from-[#F7F4EF] via-[#FAF7F3] to-[#F3ECE3] text-[#1C1B19] flex flex-col">
+      {/* Top Header */}
+      <header className="sticky top-0 z-30 bg-[#F7F4EF]/90 backdrop-blur-xl border-b border-[#E6DDD2]">
+        <div className="max-w-5xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between">
+          <button
+            type="button"
+            onClick={onBack}
+            className="text-xs font-semibold text-[#57534E] hover:text-[#1C1B19] flex items-center gap-1.5 cursor-pointer"
+          >
+            <span>←</span>
+            <span>Ubah Pengaturan</span>
+          </button>
 
-        <Link href="/">
-          <KumaLogo className="h-7 w-auto" />
-        </Link>
+          <Link href="/" className="inline-flex items-center">
+            <KumaLogo className="h-7 w-auto" />
+          </Link>
 
-        <div className="px-3.5 py-1.5 rounded-full bg-[#1C1B19] text-[#F7F4EF] font-mono text-xs font-bold flex items-center gap-2 shadow-sm">
-          <span className="w-2 h-2 rounded-full bg-[#B83A2D] animate-pulse" />
-          <span>{timerLabel}</span>
+          <span className="font-mono text-[11px] font-bold text-[#AD5D4E]">
+            LANGKAH AKHIR
+          </span>
         </div>
       </header>
 
-      {/* Main 2-Column Layout */}
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* ================= KOLOM KIRI: VALUE & TRUST STACK ================= */}
-        <div className="lg:col-span-7 space-y-8">
-          <div className="text-center lg:text-left space-y-2">
-            <h1 className="font-serif text-3xl sm:text-4xl italic tracking-tight text-[#1C1B19]">
-              Albummu siap!
-            </h1>
-            <p className="text-xs sm:text-sm text-[#57534E] max-w-xl mx-auto lg:mx-0 leading-relaxed">
-              Pengaturan ruang kamera acaramu sudah tersimpan. Pilih cara untuk mengaktifkannya—bayar sebelum waktu promo berakhir untuk mengamankan harga hemat paketmu.
-            </p>
-          </div>
+      <main className="flex-1 max-w-5xl w-full mx-auto px-5 sm:px-8 py-7 sm:py-12">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-start">
+          {/* KOLOM 1 (ATAS DI MOBILE): PRATINJAU VISUAL ACARAMU YANG SUDAH SIAP */}
+          <div className="lg:col-span-5 space-y-4">
+            <div className="rounded-[28px] overflow-hidden bg-white/85 backdrop-blur-xl border border-[#E6DDD2] shadow-[0_20px_50px_-18px_rgba(173,93,78,0.16)]">
+              {/* Banner Foto Suasana & Pratinjau Hasil Jepretan */}
+              <div className="relative h-48 sm:h-52 w-full overflow-hidden">
+                <img
+                  src="https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=800&q=85"
+                  alt={draft.title || 'Acara Spesial'}
+                  className="w-full h-full object-cover"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-[#191715] via-[#191715]/45 to-transparent" />
 
-          {/* Kartu Preview Acara */}
-          <div className="p-4 sm:p-5 rounded-3xl bg-[#1C1B19] text-[#F7F4EF] flex items-center gap-4 sm:gap-5 shadow-lg">
-            <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-gradient-to-br from-[#D98A4E] via-[#B83A2D] to-[#2B221E] shrink-0 flex flex-col items-center justify-center p-2 text-center border border-white/15">
-              <span className="font-mono text-[9px] uppercase tracking-widest opacity-80">
-                35MM FILM
-              </span>
-              <span className="font-serif italic text-base mt-0.5">kuma.</span>
-            </div>
-
-            <div className="min-w-0 flex-1 space-y-1">
-              <p className="text-[11px] font-mono uppercase tracking-wider text-[#D4CCB8]">
-                {formatDateID(draft.eventDate)}
-              </p>
-              <h2 className="font-serif text-xl sm:text-2xl truncate">
-                {draft.title || 'Hari Spesial Kita'}
-              </h2>
-              <p className="text-xs text-[#C7C0B2]">
-                {guestDisplay} ·{' '}
-                {planChoice === 'unlimited' ? 'Unlimited foto/tamu' : '24 foto per tamu'} ·{' '}
-                <strong className="text-white">{totalShotsDisplay}</strong>
-              </p>
-            </div>
-          </div>
-
-          {/* 3 Langkah Cara Kerja */}
-          <div className="space-y-4">
-            <div className="text-center lg:text-left">
-              <h3 className="font-serif italic text-2xl sm:text-3xl">
-                Acaramu, dari setiap sudut.
-              </h3>
-              <p className="text-xs text-[#57534E] mt-1">
-                Abadikan momen hangat yang tidak sempat tertangkap fotografer utama.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="p-4 rounded-2xl bg-white/80 border border-[#DFD9CE] text-center space-y-1.5">
-                <div className="w-9 h-9 rounded-xl bg-[#EFECE4] mx-auto flex items-center justify-center font-mono text-xs font-bold">
-                  QR
-                </div>
-                <p className="text-xs font-bold">Pindai QR</p>
-                <p className="text-[11px] text-[#57534E] leading-relaxed">
-                  Tamu bergabung lewat QR tanpa perlu mengunduh aplikasi apa pun.
-                </p>
-              </div>
-
-              <div className="p-4 rounded-2xl bg-white/80 border border-[#DFD9CE] text-center space-y-1.5">
-                <div className="w-9 h-9 rounded-xl bg-[#EFECE4] mx-auto flex items-center justify-center font-mono text-xs font-bold">
-                  35mm
-                </div>
-                <p className="text-xs font-bold">Ambil Foto</p>
-                <p className="text-[11px] text-[#57534E] leading-relaxed">
-                  Setiap tamu memotret dengan roll film analog pribadinya.
-                </p>
-              </div>
-
-              <div className="p-4 rounded-2xl bg-white/80 border border-[#DFD9CE] text-center space-y-1.5">
-                <div className="w-9 h-9 rounded-xl bg-[#EFECE4] mx-auto flex items-center justify-center font-mono text-xs font-bold">
-                  VAULT
-                </div>
-                <p className="text-xs font-bold">Buka Kuma Vault</p>
-                <p className="text-[11px] text-[#57534E] leading-relaxed">
-                  Semua momen terkumpul otomatis & siap diunduh resolusi penuh.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Daftar Fasilitas Termasuk */}
-          <div className="space-y-3">
-            <h3 className="font-serif italic text-2xl text-center lg:text-left">
-              Semua yang kamu butuhkan untuk acaramu.
-            </h3>
-
-            <div className="rounded-3xl bg-white/85 border border-[#DFD9CE] divide-y divide-[#EFECE4] text-xs">
-              <div className="px-5 py-3.5 flex items-center justify-between">
-                <span className="font-semibold">Kamera Roll Tamu</span>
-                <span className="text-[#57534E] font-medium">
-                  {guestDisplay} ({totalShotsDisplay})
-                </span>
-              </div>
-              <div className="px-5 py-3.5 flex items-center justify-between">
-                <span className="font-semibold">Desain Kartu Meja + Link QR</span>
-                <span className="text-[#57534E] font-medium">Siap Cetak & Tanpa Aplikasi</span>
-              </div>
-              <div className="px-5 py-3.5 flex items-center justify-between">
-                <span className="font-semibold">Kontrol Waktu Reveal Vault</span>
-                <span className="text-[#57534E] font-medium">Live / Terjadwal / Terkunci</span>
-              </div>
-              <div className="px-5 py-3.5 flex items-center justify-between">
-                <span className="font-semibold">Galeri HD & Unduh Sekaligus (.ZIP)</span>
-                <span className="text-[#57534E] font-medium">Masa Aktif 1 Tahun Penuh</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Bonus Gratis */}
-          <div className="p-5 rounded-3xl bg-white/85 border border-[#DFD9CE] space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-[#B83A2D]">
-                + Bonus Gratis Termasuk
-              </span>
-              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#EFECE4]">
-                Gratis
-              </span>
-            </div>
-            <h4 className="text-sm font-bold">
-              Template Kartu Meja QR Siap Cetak & Bingkai Polaroid Tamu
-            </h4>
-            <p className="text-xs text-[#57534E] leading-relaxed">
-              Setiap foto tamu otomatis diberi bingkai estetika kuma. lengkap dengan nama pengirimnya untuk kenang-kenangan.
-            </p>
-          </div>
-
-          {/* Ubah Jumlah Tamu Interaktif */}
-          <div className="space-y-3">
-            <h3 className="font-serif italic text-2xl text-center lg:text-left">
-              Butuh lebih banyak tamu?
-            </h3>
-
-            <div className="rounded-3xl bg-white/90 border border-[#DFD9CE] p-5 space-y-4">
-              <button
-                type="button"
-                onClick={() => setShowGuestPicker((v) => !v)}
-                className="w-full flex items-center justify-between text-left cursor-pointer"
-              >
-                <div>
-                  <span className="block font-mono text-[10px] uppercase tracking-wider text-[#57534E]">
-                    UBAH JUMLAH TAMU
+                <div className="absolute top-3.5 left-4 right-4 flex items-center justify-between">
+                  <span className="px-3 py-1 rounded-full bg-white/20 backdrop-blur-md border border-white/25 font-mono text-[10px] font-bold text-white">
+                    SIAP DIAKTIFKAN
                   </span>
-                  <span className="text-sm font-bold">
-                    Hingga {activePkg.maxGuests >= 999999 ? 'Unlimited' : `${activePkg.maxGuests} tamu`}
+                  <span className="px-2.5 py-1 rounded-full bg-[#AD5D4E] font-mono text-[10px] font-bold text-white">
+                    {formatDateID(draft.eventDate)}
                   </span>
                 </div>
-                <span className="text-xs font-bold px-3 py-1 rounded-full bg-[#EFECE4]">
-                  {showGuestPicker ? 'Tutup ▲' : 'Pilih Kapasitas ▼'}
-                </span>
-              </button>
 
-              {showGuestPicker && (
-                <div className="pt-3 border-t border-[#EFECE4] grid grid-cols-4 sm:grid-cols-7 gap-2">
-                  {paidPackages.map((pkg) => {
-                    const selected = pkg.id === activePkg.id;
-                    return (
+                <div className="absolute bottom-4 left-4 right-4 text-white">
+                  <p className="font-mono text-[10px] uppercase tracking-widest text-[#F5DFD6]">
+                    {draft.tableCardLabel || 'GALERI KUMA'}
+                  </p>
+                  <h2 className="font-serif text-2xl sm:text-3xl leading-tight mt-0.5">
+                    {draft.title.trim() || 'Acara Spesial Kami'}
+                  </h2>
+                </div>
+              </div>
+
+              {/* Ringkasan Pengaturan yang Sudah Dipilih */}
+              <div className="p-5 space-y-3 text-xs">
+                <div className="flex items-center justify-between py-2 border-b border-[#EDE6DC]">
+                  <span className="text-[#78716C]">Tautan Kamera</span>
+                  <span className="font-mono font-bold text-[#1C1B19]">
+                    kuma.id/e/{draft.slug || 'acara-kamu'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-2 border-b border-[#EDE6DC]">
+                  <span className="text-[#78716C]">Simulasi Film</span>
+                  <span className="font-semibold text-[#1C1B19]">
+                    {PRESET_LABEL_MAP[draft.lockedPreset] || 'Multi-Film'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-2 border-b border-[#EDE6DC]">
+                  <span className="text-[#78716C]">Waktu Buka Galeri</span>
+                  <span className="font-semibold text-[#1C1B19]">
+                    {draft.revealMode === 'live'
+                      ? 'Langsung Muncul'
+                      : draft.revealMode === 'scheduled'
+                      ? 'Terjadwal Otomatis'
+                      : 'Dibuka Manual Host'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between pt-1">
+                  <span className="text-[#78716C]">Kapasitas Tamu</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowTierDropdown((v) => !v)}
+                    className="font-bold text-[#AD5D4E] underline underline-offset-4 cursor-pointer"
+                  >
+                    {activePkg.maxGuests >= 999999
+                      ? 'Unlimited Tamu'
+                      : `${activePkg.maxGuests} Tamu`}{' '}
+                    (Ubah)
+                  </button>
+                </div>
+
+                {showTierDropdown && (
+                  <div className="pt-2 grid grid-cols-2 gap-2">
+                    {paidPackages.map((pkg) => (
                       <button
                         key={pkg.id}
                         type="button"
                         onClick={() => {
                           onUpdateTier(pkg.id);
-                          if (planChoice === 'trial') {
-                            setPlanChoice('standard');
-                          }
+                          setShowTierDropdown(false);
                         }}
-                        className={`py-3 px-2 rounded-2xl border text-center transition cursor-pointer ${
-                          selected
-                            ? 'bg-[#1C1B19] text-[#F7F4EF] border-[#1C1B19] font-bold shadow-sm'
-                            : 'bg-[#F7F4EF] text-[#1C1B19] border-[#DFD9CE] hover:border-[#1C1B19]'
+                        className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                          pkg.id === activePkg.id
+                            ? 'bg-[#1C1B19] text-white border-[#AD5D4E]'
+                            : 'bg-[#FAF7F2] text-[#1C1B19] border-[#E6DDD2]'
                         }`}
                       >
-                        <span className="font-serif text-lg block">
-                          {pkg.maxGuests >= 999999 ? '∞' : pkg.maxGuests}
-                        </span>
-                        <span className="text-[10px] opacity-75">pax</span>
+                        <p className="font-bold text-[11px]">
+                          {pkg.maxGuests >= 999999 ? 'Unlimited' : `${pkg.maxGuests} Tamu`}
+                        </p>
+                        <p className="font-mono text-[10px] opacity-80">
+                          {formatRupiah(pkg.price)}
+                        </p>
                       </button>
-                    );
-                  })}
-                </div>
-              )}
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
-          {/* Garansi Uang Kembali 100% */}
-          <div className="p-5 rounded-3xl bg-white/85 border border-[#DFD9CE] space-y-1.5">
-            <h4 className="font-serif italic text-xl">Garansi uang kembali 100%.</h4>
-            <p className="text-xs font-semibold text-[#1C1B19]">
-              Pembayaran aman · Sekali bayar, tanpa biaya langganan berulang
-            </p>
-            <p className="text-xs text-[#57534E] leading-relaxed">
-              Acara batal atau diundur? Masa aktif dapat dijadwal ulang kapan saja sebelum hari acara, atau ajukan pengembalian dana penuh bila terjadi kendala teknis dari sistem kami.
-            </p>
-          </div>
-        </div>
-
-        {/* ================= KOLOM KANAN: STICKY CHECKOUT CARD ================= */}
-        <div className="lg:col-span-5 lg:sticky lg:top-6">
+          {/* KOLOM 2: PILIHAN PAKET & AKTIVASI CEPAT */}
           <form
-            onSubmit={handleActivate}
-            className="rounded-3xl bg-[#181715] text-[#F7F4EF] p-5 sm:p-6 space-y-4 shadow-2xl border border-white/10"
+            onSubmit={handleConfirm}
+            className="lg:col-span-7 rounded-[28px] bg-white/90 backdrop-blur-xl border border-[#E6DDD2] p-5 sm:p-8 space-y-6 shadow-[0_20px_50px_-18px_rgba(173,93,78,0.16)]"
           >
-            {/* Header Promo Timer */}
-            <div className="flex items-center justify-between text-[11px] font-semibold text-emerald-400">
-              <span>✦ PROMO EARLY BIRD · Berakhir dalam {timerLabel}</span>
-            </div>
-
-            {/* Opsi 1: Coba Gratis */}
-            <button
-              type="button"
-              onClick={() => setPlanChoice('trial')}
-              className={`w-full text-left p-4 rounded-2xl border transition cursor-pointer flex items-center justify-between ${
-                planChoice === 'trial'
-                  ? 'bg-white/12 border-white text-white'
-                  : 'bg-white/5 border-white/10 text-white/80 hover:border-white/30'
-              }`}
-            >
-              <div>
-                <p className="text-sm font-bold">Coba gratis</p>
-                <p className="text-[11px] text-white/65">5 tamu · upgrade kapan saja</p>
-              </div>
-              <span className="font-serif italic text-lg">Gratis</span>
-            </button>
-
-            {/* Opsi 2: Paket Pilihanmu (24 Foto per Tamu) */}
-            <button
-              type="button"
-              onClick={() => setPlanChoice('standard')}
-              className={`w-full text-left p-4 rounded-2xl border transition cursor-pointer flex items-center justify-between gap-3 ${
-                planChoice === 'standard'
-                  ? 'bg-white/14 border-white text-white ring-1 ring-white/40'
-                  : 'bg-white/5 border-white/10 text-white/80 hover:border-white/30'
-              }`}
-            >
-              <div>
-                <p className="text-sm font-bold">
-                  Paket {activePkg.guestLabel}
-                </p>
-                <p className="text-[11px] text-white/65">24 foto analog per tamu</p>
-              </div>
-              <div className="text-right shrink-0">
-                <p className="font-serif text-xl font-bold">
-                  {formatRupiah(standardPrice)}
-                </p>
-                <div className="flex items-center justify-end gap-1.5 mt-0.5">
-                  <span className="text-[11px] line-through text-white/45">
-                    {formatRupiah(standardOriginal)}
-                  </span>
-                  <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">
-                    {activePkg.discountBadge || '-20%'}
-                  </span>
-                </div>
-              </div>
-            </button>
-
-            {/* Opsi 3: Paket + Unlimited Foto */}
-            <button
-              type="button"
-              onClick={() => setPlanChoice('unlimited')}
-              className={`w-full text-left p-4 rounded-2xl border transition cursor-pointer flex items-center justify-between gap-3 ${
-                planChoice === 'unlimited'
-                  ? 'bg-white/14 border-white text-white ring-1 ring-white/40'
-                  : 'bg-white/5 border-white/10 text-white/80 hover:border-white/30'
-              }`}
-            >
-              <div>
-                <p className="text-sm font-bold">Paket + foto unlimited</p>
-                <p className="text-[11px] text-white/65">Foto tanpa batas per tamu</p>
-              </div>
-              <div className="text-right shrink-0">
-                <p className="font-serif text-xl font-bold">
-                  {formatRupiah(unlimitedPrice)}
-                </p>
-                <div className="flex items-center justify-end gap-1.5 mt-0.5">
-                  <span className="text-[11px] line-through text-white/45">
-                    {formatRupiah(unlimitedOriginal)}
-                  </span>
-                  <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">
-                    PRO
-                  </span>
-                </div>
-              </div>
-            </button>
-
-            {/* Input Email untuk Tanda Terima & Akses Vault */}
-            <div className="pt-1 space-y-1.5">
-              <label className="block text-xs font-semibold text-white/90">
-                Email untuk tanda terima & akses Vault *
-              </label>
-              <input
-                type="email"
-                required
-                value={emailInput}
-                onChange={(e) => setEmailInput(e.target.value)}
-                placeholder="nama@email.com"
-                className="w-full px-4 py-3 rounded-xl bg-[#F7F4EF] text-[#1C1B19] placeholder:text-[#78716C] text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#B83A2D]"
-              />
-              <p className="text-[11px] text-white/55">
-                {sessionEmail
-                  ? 'Terhubung dengan akun kuma. kamu saat ini.'
-                  : 'Tautan dashboard Kuma Vault & tanda terima akan dikirim ke email ini.'}
+            <div className="space-y-1.5">
+              <span className="font-mono text-[11px] uppercase tracking-[0.24em] text-[#AD5D4E] font-bold block">
+                AKTIVASI RUANG ACARA
+              </span>
+              <h1 className="font-serif text-3xl sm:text-4xl text-[#1C1B19] leading-tight">
+                Pilih cara mulai acaramu
+              </h1>
+              <p className="text-xs sm:text-sm text-[#57534E] leading-relaxed">
+                Semua pengaturan di sebelah sudah tersimpan. Kamu bisa coba gratis dulu atau langsung aktifkan paket penuh.
               </p>
             </div>
 
             {errorMsg && (
-              <div className="p-3 rounded-xl bg-red-500/20 border border-red-400/40 text-xs text-red-200">
+              <div className="p-3.5 rounded-2xl bg-[#AD5D4E]/10 border border-[#AD5D4E] text-xs font-semibold text-[#AD5D4E]">
                 {errorMsg}
               </div>
             )}
 
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full py-3.5 px-5 rounded-2xl bg-[#B83A2D] hover:bg-[#9E3125] disabled:opacity-60 text-[#F7F4EF] text-sm font-bold transition shadow-lg cursor-pointer"
-            >
-              {submitting
-                ? 'Menyiapkan Ruang Acara...'
-                : planChoice === 'trial'
-                ? 'Aktifkan Ruang Gratis (5 Tamu) →'
-                : `Aktifkan Album · ${formatRupiah(payableAmount)}`}
-            </button>
+            {/* 3 Kartu Pilihan Paket Ramah Mobile */}
+            <div className="space-y-3">
+              {/* Opsi 1: Coba Gratis */}
+              <button
+                type="button"
+                onClick={() => setPlanChoice('trial')}
+                className={`w-full text-left p-4 sm:p-5 rounded-2xl border transition-all cursor-pointer flex items-center justify-between gap-3 ${
+                  planChoice === 'trial'
+                    ? 'bg-[#1C1B19] text-[#F7F4EF] border-[#AD5D4E] ring-2 ring-[#AD5D4E]/35 shadow-md'
+                    : 'bg-[#FAF7F2] text-[#1C1B19] border-[#E6DDD2] hover:border-[#AD5D4E]'
+                }`}
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <p className="font-bold text-sm sm:text-base">Coba Gratis Dulu</p>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-mono text-[9px] font-bold">
+                      TANPA BIAYA
+                    </span>
+                  </div>
+                  <p
+                    className={`text-xs leading-relaxed ${
+                      planChoice === 'trial' ? 'text-[#D6CFC5]' : 'text-[#57534E]'
+                    }`}
+                  >
+                    Uji coba kamera &amp; Galeri Kuma hingga 5 tamu sebelum hari-H. Bisa upgrade kapan saja.
+                  </p>
+                </div>
+                <p className="font-serif text-xl sm:text-2xl font-bold shrink-0">Rp 0</p>
+              </button>
+
+              {/* Opsi 2: Paket Standar (24 EXP / Tamu) */}
+              <button
+                type="button"
+                onClick={() => setPlanChoice('standard')}
+                className={`w-full text-left p-4 sm:p-5 rounded-2xl border transition-all cursor-pointer flex items-center justify-between gap-3 ${
+                  planChoice === 'standard'
+                    ? 'bg-[#1C1B19] text-[#F7F4EF] border-[#AD5D4E] ring-2 ring-[#AD5D4E]/35 shadow-md'
+                    : 'bg-[#FAF7F2] text-[#1C1B19] border-[#E6DDD2] hover:border-[#AD5D4E]'
+                }`}
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <p className="font-bold text-sm sm:text-base">
+                      Paket {activePkg.maxGuests >= 999999 ? 'Unlimited' : `${activePkg.maxGuests} Tamu`}
+                    </p>
+                    <span className="px-2 py-0.5 rounded-full bg-[#AD5D4E] text-white font-mono text-[9px] font-bold">
+                      POPULER
+                    </span>
+                  </div>
+                  <p
+                    className={`text-xs leading-relaxed ${
+                      planChoice === 'standard' ? 'text-[#D6CFC5]' : 'text-[#57534E]'
+                    }`}
+                  >
+                    24 jepretan analog per tamu · Kartu meja QR siap cetak · Unduh semua foto HD.
+                  </p>
+                </div>
+                <div className="text-right shrink-0">
+                  <p className="font-serif text-xl sm:text-2xl font-bold">
+                    {formatRupiah(standardPrice)}
+                  </p>
+                  <p className="font-mono text-[9px] opacity-70">SEKALI BAYAR</p>
+                </div>
+              </button>
+
+              {/* Opsi 3: Paket Unlimited Foto */}
+              <button
+                type="button"
+                onClick={() => setPlanChoice('unlimited')}
+                className={`w-full text-left p-4 sm:p-5 rounded-2xl border transition-all cursor-pointer flex items-center justify-between gap-3 ${
+                  planChoice === 'unlimited'
+                    ? 'bg-[#1C1B19] text-[#F7F4EF] border-[#AD5D4E] ring-2 ring-[#AD5D4E]/35 shadow-md'
+                    : 'bg-[#FAF7F2] text-[#1C1B19] border-[#E6DDD2] hover:border-[#AD5D4E]'
+                }`}
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <p className="font-bold text-sm sm:text-base">
+                      {activePkg.maxGuests >= 999999 ? 'Unlimited' : `${activePkg.maxGuests} Tamu`} + Unlimited Foto
+                    </p>
+                    <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-700 font-mono text-[9px] font-bold">
+                      BEBAS JEPRET
+                    </span>
+                  </div>
+                  <p
+                    className={`text-xs leading-relaxed ${
+                      planChoice === 'unlimited' ? 'text-[#D6CFC5]' : 'text-[#57534E]'
+                    }`}
+                  >
+                    Tamu tidak dibatasi 24 ekspose—bebas memotret sepanjang acara tanpa habis roll.
+                  </p>
+                </div>
+                <div className="text-right shrink-0">
+                  <p className="font-serif text-xl sm:text-2xl font-bold">
+                    {formatRupiah(unlimitedPrice)}
+                  </p>
+                  <p className="font-mono text-[9px] opacity-70">SEKALI BAYAR</p>
+                </div>
+              </button>
+            </div>
+
+            {/* 1 Input Email Penerima Link Dashboard & Galeri Kuma */}
+            <div className="pt-2 space-y-2">
+              <label className="text-xs font-bold text-[#1C1B19] block">
+                Email untuk Link Dashboard &amp; Galeri Kuma
+              </label>
+              <input
+                type="email"
+                required
+                placeholder="nama@email.com"
+                value={emailInput}
+                onChange={(e) => setEmailInput(e.target.value)}
+                className="w-full px-4 py-3.5 rounded-2xl bg-[#FAF7F2] border border-[#E6DDD2] focus:border-[#AD5D4E] focus:bg-white text-sm font-medium outline-none transition"
+              />
+              <p className="text-[11px] text-[#78716C]">
+                Kami otomatis menyiapkan akses Dashboard acaramu menggunakan email ini.
+              </p>
+            </div>
+
+            {/* Tombol Utama */}
+            <div className="pt-2 space-y-3">
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full py-4 px-6 rounded-full bg-[#AD5D4E] hover:bg-[#964D3F] disabled:opacity-60 text-white font-bold text-sm sm:text-base transition shadow-[0_14px_30px_-8px_rgba(173,93,78,0.5)] cursor-pointer"
+              >
+                {submitting
+                  ? 'Menyiapkan Ruang Acaramu...'
+                  : planChoice === 'trial'
+                  ? 'Aktifkan Ruang Gratis (5 Tamu) →'
+                  : `Lanjut Bayar ${formatRupiah(finalAmount)} →`}
+              </button>
+
+              <p className="text-center text-[11px] text-[#78716C]">
+                Pembayaran QRIS otomatis terverifikasi · Mendukung GoPay, OVO, DANA, ShopeePay &amp; Mobile Banking
+              </p>
+            </div>
           </form>
         </div>
-      </div>
+      </main>
 
-      {/* Modal QRIS Instan */}
+      {/* Modal Pembayaran QRIS */}
       {qrisModal && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#F7F4EF] border border-[#DFD9CE] rounded-3xl max-w-sm w-full p-6 text-center space-y-4 shadow-2xl text-[#1C1B19]">
-            <span className="font-mono text-[10px] uppercase tracking-widest text-[#B83A2D] font-bold">
-              PEMBAYARAN QRIS INSTAN
+          <div className="bg-[#F7F4EF] border border-[#E6DDD2] rounded-3xl max-w-sm w-full p-6 text-center space-y-4 shadow-2xl">
+            <span className="font-mono text-[10px] uppercase tracking-widest text-[#AD5D4E] font-bold">
+              PINDAI QRIS UNTUK AKTIVASI
             </span>
             <h2 className="font-serif text-2xl">{qrisModal.packageName}</h2>
-            <p className="font-serif text-3xl">{formatRupiah(qrisModal.amount)}</p>
+            <p className="font-serif text-3xl text-[#1C1B19]">
+              {formatRupiah(qrisModal.amount)}
+            </p>
 
             {qrisModal.qrImageUrl ? (
-              <div className="bg-white p-3 rounded-2xl border border-[#DFD9CE] inline-block">
+              <div className="bg-white p-3.5 rounded-2xl border border-[#E6DDD2] inline-block shadow-xs">
                 <img
                   src={qrisModal.qrImageUrl}
-                  alt="QRIS Pembayaran kuma."
+                  alt="QRIS kuma."
                   className="w-52 h-52 object-contain mx-auto"
                 />
               </div>
             ) : (
               <p className="text-xs text-[#57534E]">
-                Kode QRIS telah dibuat. Kamu juga bisa menyelesaikan pembayaran melalui Dashboard Host.
+                Silakan selesaikan pembayaran QRIS melalui halaman Dashboard acaramu.
               </p>
             )}
 
             <p className="text-[11px] text-[#57534E] leading-relaxed">
-              Pindai QRIS memakai GoPay, OVO, DANA, ShopeePay, atau Mobile Banking. Paket langsung aktif otomatis setelah pembayaran masuk.
+              Simpan atau tangkap layar QRIS di atas untuk dibayar lewat aplikasi e-wallet / m-banking. Ruang acaramu otomatis aktif setelah terbayar.
             </p>
 
             <button
               type="button"
-              onClick={() => {
-                window.location.assign(`/dashboard/${qrisModal.slug}`);
-              }}
-              className="w-full py-3 rounded-full bg-[#1C1B19] hover:bg-[#B83A2D] text-[#F7F4EF] text-xs font-semibold transition cursor-pointer"
+              onClick={() => router.push(`/dashboard/${qrisModal.slug}`)}
+              className="w-full py-3.5 rounded-full bg-[#AD5D4E] hover:bg-[#964D3F] text-white text-xs font-bold transition cursor-pointer"
             >
-              Lanjut ke Dashboard Acara →
+              Masuk ke Dashboard Acara →
             </button>
-          </div>
-        </div>
-      )}
-      {/* Modal Verifikasi Cepat Jika Email Sudah Terdaftar di kuma. */}
-      {quickLoginModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#F7F4EF] border border-[#DFD9CE] rounded-3xl max-w-sm w-full p-6 space-y-4 shadow-2xl text-[#1C1B19]">
-            <div className="text-center space-y-1">
-              <span className="font-mono text-[10px] uppercase tracking-widest text-[#B83A2D] font-bold">
-                AKUN TERDAFTAR DITEMUKAN
-              </span>
-              <h3 className="font-serif text-2xl">Ruang acaramu sudah siap!</h3>
-              <p className="text-xs text-[#57534E]">
-                Email <strong>{quickLoginModal.email}</strong> sudah terdaftar. Verifikasi sekali untuk membuka dashboard acaramu.
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={() =>
-                void signIn.social({
-                  provider: 'google',
-                  callbackURL: `/dashboard/${quickLoginModal.slug}`,
-                })
-              }
-              className="w-full py-3 px-4 rounded-full bg-white border border-[#DCD4C0] hover:border-[#1C1B19] text-xs font-semibold transition cursor-pointer"
-            >
-              Lanjutkan dengan Google →
-            </button>
-
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                setQuickLoginErr(null);
-                setQuickLoginLoading(true);
-                const res = await signIn.email({
-                  email: quickLoginModal.email,
-                  password: quickPassword,
-                });
-                if (res?.error) {
-                  setQuickLoginErr('Kata sandi tidak cocok.');
-                  setQuickLoginLoading(false);
-                  return;
-                }
-                window.location.assign(`/dashboard/${quickLoginModal.slug}`);
-              }}
-              className="space-y-3 pt-2 border-t border-[#DFD9CE]"
-            >
-              <input
-                type="password"
-                required
-                value={quickPassword}
-                onChange={(e) => setQuickPassword(e.target.value)}
-                placeholder="Masukkan kata sandi akun kuma."
-                className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#DCD4C0] text-xs"
-              />
-              {quickLoginErr && (
-                <p className="text-xs text-[#B83A2D] font-medium">{quickLoginErr}</p>
-              )}
-              <button
-                type="submit"
-                disabled={quickLoginLoading}
-                className="w-full py-3 rounded-full bg-[#1C1B19] hover:bg-[#B83A2D] text-[#F7F4EF] text-xs font-semibold transition cursor-pointer"
-              >
-                {quickLoginLoading ? 'Membuka Dashboard...' : 'Masuk & Buka Dashboard →'}
-              </button>
-            </form>
           </div>
         </div>
       )}
