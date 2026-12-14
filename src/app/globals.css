@@ -3,6 +3,18 @@
 :root {
   --background: #F7F4EF;
   --foreground: #1C1B19;
+  --surface: #F3EDE4;
+  --border-warm: #E6DDD2;
+  --accent: #AD5D4E;
+}
+
+html[data-theme="dark"] {
+  --background: #141311;
+  --foreground: #F3EFE8;
+  --surface: #1C1A17;
+  --border-warm: #2E2B26;
+  --accent: #C76D5C;
+  color-scheme: dark;
 }
 
 @theme inline {
@@ -15,42 +27,126 @@
 
 html {
   scroll-behavior: smooth;
-  background-color: #F7F4EF;
-  color: #1C1B19;
+  background-color: var(--background);
+  color: var(--foreground);
 }
 
 body {
-  background-color: #F7F4EF;
-  color: #1C1B19;
+  background-color: var(--background);
+  color: var(--foreground);
 }
 
-/* Custom Range Slider untuk 8 Jenjang Kapasitas Tamu */
-input[type="range"].kuma-slider {
-  -webkit-appearance: none;
-  appearance: none;
-  background: transparent;
-  cursor: pointer;
+/* Transisi Halus Antar Halaman */
+@keyframes kumaPageEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
-input[type="range"].kuma-slider::-webkit-slider-runnable-track {
-  height: 8px;
-  border-radius: 9999px;
-  background: #DFD9CE;
+main {
+  animation: kumaPageEnter 0.36s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-input[type="range"].kuma-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 24px;
-  height: 24px;
-  border-radius: 9999px;
-  background: #B83A2D;
-  border: 3px solid #F7F4EF;
-  box-shadow: 0 2px 8px rgba(28, 27, 25, 0.25);
-  margin-top: -8px;
-  transition: transform 0.15s ease;
+/* View Transition API: Lingkaran Menyebar dari Tombol Theme Toggle */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
 }
 
-input[type="range"].kuma-slider::-webkit-slider-thumb:hover {
-  transform: scale(1.1);
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
+}
+
+/* Adaptasi Logo kuma. di Dark Mode */
+html[data-theme="dark"] .kuma-logo-word {
+  fill: #F3EFE8 !important;
+}
+
+/* Adaptasi Gradien Hero di Dark Mode */
+html[data-theme="dark"] .kuma-hero-wash {
+  background-image: linear-gradient(
+    to bottom right,
+    rgba(20, 19, 17, 0.94),
+    rgba(20, 19, 17, 0.84),
+    rgba(30, 27, 24, 0.96)
+  ) !important;
+}
+
+html[data-theme="dark"] .kuma-hero-bottom-fade {
+  background-image: linear-gradient(to top, #141311 10%, rgba(20, 19, 17, 0)) !important;
+}
+
+/* Harmonisasi permukaan terang & gelap saat Dark Mode aktif */
+html[data-theme="dark"] .bg-\[\#F7F4EF\],
+html[data-theme="dark"] .bg-\[\#FAF7F2\],
+html[data-theme="dark"] .bg-\[\#FAF7F3\],
+html[data-theme="dark"] .bg-\[\#F3EDE4\],
+html[data-theme="dark"] .bg-\[\#F3ECE3\],
+html[data-theme="dark"] .bg-\[\#EFECE6\],
+html[data-theme="dark"] .bg-\[\#EFE8DD\] {
+  background-color: #161513 !important;
+  color: #F3EFE8 !important;
+}
+
+html[data-theme="dark"] [class*="bg-gradient-to-b"][class*="from-[#F7F4EF]"] {
+  background-image: linear-gradient(to bottom, #141311, #191714, #141311) !important;
+}
+
+html[data-theme="dark"] [class*="bg-white/"] {
+  background-color: rgba(28, 26, 23, 0.88) !important;
+  color: #F3EFE8 !important;
+}
+
+html[data-theme="dark"] [class*="bg-[#F7F4EF]/"],
+html[data-theme="dark"] [class*="bg-[#EFECE6]/"],
+html[data-theme="dark"] [class*="bg-[#EFE8DD]/"] {
+  background-color: rgba(22, 21, 19, 0.9) !important;
+}
+
+html[data-theme="dark"] .text-\[\#1C1B19\],
+html[data-theme="dark"] .text-\[\#24231e\] {
+  color: #F3EFE8 !important;
+}
+
+html[data-theme="dark"] .text-\[\#57534E\],
+html[data-theme="dark"] .text-\[\#6B665E\],
+html[data-theme="dark"] .text-\[\#78716C\],
+html[data-theme="dark"] .text-\[\#8C857B\] {
+  color: #B5AEA4 !important;
+}
+
+html[data-theme="dark"] .border-\[\#DFD9CE\],
+html[data-theme="dark"] .border-\[\#E6DDD2\],
+html[data-theme="dark"] .border-\[\#E4DCD0\],
+html[data-theme="dark"] .border-\[\#EDE6DC\],
+html[data-theme="dark"] .border-white\/60,
+html[data-theme="dark"] .border-white\/80 {
+  border-color: #2E2B26 !important;
+}
+
+/* Penyesuaian shadow neumorphic saat Dark Mode */
+html[data-theme="dark"] [data-testid="pricing-camera"],
+html[data-theme="dark"] [data-testid="pricing-camera"] button,
+html[data-theme="dark"] [data-testid="pricing-camera"] div {
+  box-shadow: none !important;
+}
+
+html[data-theme="dark"] [data-testid="pricing-camera"] {
+  background-color: #1C1A17 !important;
+  border: 1px solid #2E2B26 !important;
+}
+/* Latar Sketsa Tipis ala Morements untuk Light & Dark Mode */
+html[data-theme="dark"] .kuma-sketch-layer svg:last-child {
+  color: #F3EFE8 !important;
+  opacity: 0.13 !important;
 }

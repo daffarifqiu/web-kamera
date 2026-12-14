@@ -4,6 +4,7 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { S3Client, DeleteObjectsCommand } from '@aws-sdk/client-s3';
 import { Pool } from 'pg';
 import { auth } from '@/lib/auth';
+import { KUMA_PACKAGES } from '@/lib/packages';
 
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
@@ -37,6 +38,38 @@ function getR2Client() {
       secretAccessKey: cleanEnvValue(process.env.R2_SECRET_ACCESS_KEY),
     },
   });
+}
+
+async function ensureFounderTables() {
+  try {
+    await pool.query(`ALTER TABLE "user" ADD COLUMN IF NOT EXISTS phone TEXT`);
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS "kuma_package_prices" (
+        package_id TEXT PRIMARY KEY,
+        price INTEGER NOT NULL,
+        original_price INTEGER,
+        discount_badge TEXT,
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      )
+    `);
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS "kuma_promos" (
+        id TEXT PRIMARY KEY,
+        code TEXT UNIQUE NOT NULL,
+        title TEXT NOT NULL,
+        discount_type TEXT NOT NULL DEFAULT 'percent',
+        discount_value INTEGER NOT NULL DEFAULT 0,
+        min_guests INTEGER DEFAULT 0,
+        starts_at TIMESTAMPTZ NOT NULL,
+        expires_at TIMESTAMPTZ NOT NULL,
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        usage_count INTEGER NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      )
+    `);
+  } catch (err) {
+    console.warn('ensureFounderTables notice:', err);
+  }
 }
 
 async function verifyAdminSession() {
@@ -73,9 +106,7 @@ async function writeAuditLog(
       `INSERT INTO "activity_logs" (actor_email, action, ip_address) VALUES ($1, $2, $3)`,
       [actorEmail, action, 'Founder HQ']
     );
-  } catch {
-    // Abaikan jika tabel activity_logs belum memiliki kolom tertentu
-  }
+  } catch {}
 
   try {
     await supabaseAdmin.from('system_logs').insert({
@@ -84,9 +115,7 @@ async function writeAuditLog(
       message: `${actorEmail}: ${action}`,
       metadata: metadata || null,
     });
-  } catch {
-    // Abaikan error logging non-kritis
-  }
+  } catch {}
 }
 
 export async function GET() {
@@ -96,6 +125,7 @@ export async function GET() {
       return NextResponse.json({ error: authCheck.error }, { status: authCheck.status });
     }
 
+    await ensureFounderTables();
     const supabaseAdmin = getSupabaseAdmin();
 
     const [
@@ -106,6 +136,8 @@ export async function GET() {
       photosRes,
       usersDbRes,
       activityDbRes,
+      pricesDbRes,
+      promosDbRes,
     ] = await Promise.all([
       supabaseAdmin
         .from('events')
@@ -125,7 +157,7 @@ export async function GET() {
       supabaseAdmin.from('guest_sessions').select('event_id'),
       supabaseAdmin.from('photos').select('event_id'),
       pool.query(
-        `SELECT id, name, email, "emailVerified", role, "twoFactorEnabled", "createdAt"
+        `SELECT id, name, email, phone, "emailVerified", role, "twoFactorEnabled", "createdAt"
          FROM "user"
          ORDER BY "createdAt" DESC
          LIMIT 500`
@@ -138,18 +170,61 @@ export async function GET() {
            LIMIT 100`
         )
         .catch(() => ({ rows: [] })),
+      pool
+        .query(`SELECT package_id, price, original_price, discount_badge, updated_at FROM "kuma_package_prices"`)
+        .catch(() => ({ rows: [] })),
+      pool
+        .query(`SELECT * FROM "kuma_promos" ORDER BY created_at DESC LIMIT 100`)
+        .catch(() => ({ rows: [] })),
     ]);
 
-    const ownerMap = new Map<string, { email: string; name: string }>();
+    const priceOverrideMap = new Map<
+      string,
+      { price: number; originalPrice: number | null; discountBadge: string | null }
+    >();
+    for (const row of pricesDbRes.rows || []) {
+      priceOverrideMap.set(String(row.package_id), {
+        price: Number(row.price),
+        originalPrice: row.original_price !== null ? Number(row.original_price) : null,
+        discountBadge: row.discount_badge ? String(row.discount_badge) : null,
+      });
+    }
+
+    const packages = KUMA_PACKAGES.map((pkg) => {
+      const ov = priceOverrideMap.get(pkg.id);
+      return {
+        ...pkg,
+        price: ov ? ov.price : pkg.price,
+        originalPrice: ov ? (ov.originalPrice ?? undefined) : pkg.originalPrice,
+        discountBadge: ov ? (ov.discountBadge ?? undefined) : pkg.discountBadge,
+      };
+    });
+
+    const promos = (promosDbRes.rows || []).map((p: Record<string, unknown>) => ({
+      id: String(p.id),
+      code: String(p.code || ''),
+      title: String(p.title || ''),
+      discountType: String(p.discount_type || 'percent') as 'percent' | 'fixed',
+      discountValue: Number(p.discount_value || 0),
+      minGuests: Number(p.min_guests || 0),
+      startsAt: p.starts_at ? new Date(String(p.starts_at)).toISOString() : new Date().toISOString(),
+      expiresAt: p.expires_at ? new Date(String(p.expires_at)).toISOString() : new Date().toISOString(),
+      isActive: Boolean(p.is_active),
+      usageCount: Number(p.usage_count || 0),
+    }));
+
+    const ownerMap = new Map<string, { email: string; name: string; phone: string }>();
     const clients = (usersDbRes.rows || []).map((u) => {
       const id = String(u.id);
       const email = String(u.email || '');
       const name = String(u.name || 'Host kuma.');
-      ownerMap.set(id, { email, name });
+      const phone = String(u.phone || '');
+      ownerMap.set(id, { email, name, phone });
       return {
         id,
         name,
         email,
+        phone,
         emailVerified: Boolean(u.emailVerified),
         role: String(u.role || 'host'),
         twoFactorEnabled: Boolean(u.twoFactorEnabled),
@@ -187,6 +262,7 @@ export async function GET() {
         ownerId: ownerId || null,
         ownerName: ownerInfo?.name || 'Host',
         ownerEmail: resolvedEmail,
+        ownerPhone: ownerInfo?.phone || '',
         eventDate: ev.event_date ? String(ev.event_date) : null,
         eventCategory: String(ev.event_category || 'wedding'),
         packageTier: String(ev.package_tier || 'trial_5'),
@@ -261,6 +337,8 @@ export async function GET() {
       events,
       payments,
       clients,
+      packages,
+      promos,
       systemLogs,
       activities,
     });
@@ -270,7 +348,7 @@ export async function GET() {
   }
 }
 
-// POST: Catat Transaksi Manual / Paket Promo / Komplimen & Aktifkan Paket Event
+// POST: Catat Transaksi Manual / Buat Promo Berdurasi Waktu
 export async function POST(req: NextRequest) {
   try {
     const authCheck = await verifyAdminSession();
@@ -278,9 +356,50 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: authCheck.error }, { status: authCheck.status });
     }
 
+    await ensureFounderTables();
     const supabaseAdmin = getSupabaseAdmin();
     const body = await req.json();
 
+    // A. Buat Kode Promo dengan Durasi Waktu
+    if (body.actionType === 'create_promo') {
+      const code = String(body.code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+      const title = String(body.title || '').trim();
+      const discountType = body.discountType === 'fixed' ? 'fixed' : 'percent';
+      const discountValue = Math.max(1, Math.round(Number(body.discountValue || 0)));
+      const minGuests = Math.max(0, Math.round(Number(body.minGuests || 0)));
+      const startsAt = body.startsAt ? new Date(String(body.startsAt)) : new Date();
+      const expiresAt = body.expiresAt
+        ? new Date(String(body.expiresAt))
+        : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+
+      if (!code || !title || Number.isNaN(startsAt.getTime()) || Number.isNaN(expiresAt.getTime())) {
+        return NextResponse.json({ error: 'Data promo belum lengkap.' }, { status: 400 });
+      }
+      if (expiresAt <= startsAt) {
+        return NextResponse.json(
+          { error: 'Waktu berakhir promo harus lebih lambat dari waktu mulai.' },
+          { status: 400 }
+        );
+      }
+
+      const promoId = `promo_${Date.now().toString(36)}`;
+      await pool.query(
+        `INSERT INTO "kuma_promos" (id, code, title, discount_type, discount_value, min_guests, starts_at, expires_at, is_active)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, TRUE)`,
+        [promoId, code, title, discountType, discountValue, minGuests, startsAt.toISOString(), expiresAt.toISOString()]
+      );
+
+      await writeAuditLog(
+        supabaseAdmin,
+        authCheck.user.email,
+        `Membuat promo ${code} (${discountType === 'percent' ? `${discountValue}%` : `Rp ${discountValue.toLocaleString('id-ID')}`}) berlaku s/d ${expiresAt.toLocaleDateString('id-ID')}`,
+        { promoId, code, discountType, discountValue }
+      );
+
+      return NextResponse.json({ ok: true, promoId });
+    }
+
+    // B. Catat Transaksi Manual / Paket Komplimen & Aktifkan Paket Event
     const eventId = String(body.eventId || '').trim();
     const packageTier = String(body.packageTier || '').trim();
     const maxGuests = Number(body.maxGuests || 0);
@@ -350,7 +469,7 @@ export async function POST(req: NextRequest) {
   }
 }
 
-// PATCH: Owner Superpowers (Edit Event, Override Invoice Pending, Ubah Role User)
+// PATCH: Owner Superpowers (Ubah Email/HP User, Ubah Harga Paket, Toggle Promo, Override Event)
 export async function PATCH(req: NextRequest) {
   try {
     const authCheck = await verifyAdminSession();
@@ -358,11 +477,12 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: authCheck.error }, { status: authCheck.status });
     }
 
+    await ensureFounderTables();
     const supabaseAdmin = getSupabaseAdmin();
     const body = await req.json();
     const actionType = String(body.actionType || 'update_event');
 
-    // A. Override Status Transaksi (misal Tandai Lunas invoice pending)
+    // A. Override Status Transaksi
     if (actionType === 'update_payment') {
       const paymentId = String(body.paymentId || '').trim();
       const nextStatus = String(body.status || '').trim();
@@ -422,15 +542,61 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ ok: true });
     }
 
-    // B. Ubah Role / Verifikasi Akun Klien di Better Auth
+    // B. Ubah Email, Nomor Telepon/WhatsApp, Nama, atau Role User
     if (actionType === 'update_user') {
       const userId = String(body.userId || '').trim();
       const role = body.role ? String(body.role).trim() : undefined;
       const emailVerified =
         typeof body.emailVerified === 'boolean' ? body.emailVerified : undefined;
+      const newEmail =
+        typeof body.email === 'string' && body.email.trim()
+          ? body.email.trim().toLowerCase()
+          : undefined;
+      const newPhone = typeof body.phone === 'string' ? body.phone.trim() : undefined;
+      const newName =
+        typeof body.name === 'string' && body.name.trim() ? body.name.trim() : undefined;
 
       if (!userId) {
         return NextResponse.json({ error: 'User ID tidak valid.' }, { status: 400 });
+      }
+
+      if (newEmail) {
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)) {
+          return NextResponse.json({ error: 'Format email baru tidak valid.' }, { status: 400 });
+        }
+        const dupCheck = await pool.query(
+          `SELECT id FROM "user" WHERE LOWER(email) = $1 AND id <> $2 LIMIT 1`,
+          [newEmail, userId]
+        );
+        if (dupCheck.rows.length > 0) {
+          return NextResponse.json(
+            { error: 'Email tersebut sudah terdaftar pada akun lain.' },
+            { status: 409 }
+          );
+        }
+        await pool.query(
+          `UPDATE "user" SET email = $1, "emailVerified" = TRUE, "updatedAt" = NOW() WHERE id = $2`,
+          [newEmail, userId]
+        );
+        // Sinkronkan juga ke kolom owner_email di tabel events milik user ini
+        await supabaseAdmin
+          .from('events')
+          .update({ owner_email: newEmail })
+          .eq('owner_id', userId);
+      }
+
+      if (typeof newPhone === 'string') {
+        await pool.query(`UPDATE "user" SET phone = $1, "updatedAt" = NOW() WHERE id = $2`, [
+          newPhone || null,
+          userId,
+        ]);
+      }
+
+      if (newName) {
+        await pool.query(`UPDATE "user" SET name = $1, "updatedAt" = NOW() WHERE id = $2`, [
+          newName,
+          userId,
+        ]);
       }
 
       if (role && ['admin', 'host'].includes(role)) {
@@ -450,20 +616,96 @@ export async function PATCH(req: NextRequest) {
       await writeAuditLog(
         supabaseAdmin,
         authCheck.user.email,
-        `Memperbarui hak akses user ${userId}`,
-        { userId, role, emailVerified }
+        `Memperbarui data user ${userId}${newEmail ? ` (email -> ${newEmail})` : ''}${typeof newPhone === 'string' ? ` (HP -> ${newPhone || '-'})` : ''}`,
+        { userId, newEmail, newPhone, role }
       );
 
       return NextResponse.json({ ok: true });
     }
 
-    // C. Edit Superpower Detail Event Klien
+    // C. Ubah Harga Paket dari Dashboard Owner
+    if (actionType === 'update_package_price') {
+      const packageId = String(body.packageId || '').trim();
+      const price = Math.max(0, Math.round(Number(body.price ?? 0)));
+      const originalPrice =
+        body.originalPrice !== null && body.originalPrice !== '' && Number(body.originalPrice) > 0
+          ? Math.round(Number(body.originalPrice))
+          : null;
+      const discountBadge =
+        typeof body.discountBadge === 'string' && body.discountBadge.trim()
+          ? body.discountBadge.trim().slice(0, 32)
+          : null;
+
+      if (!packageId) {
+        return NextResponse.json({ error: 'ID Paket tidak valid.' }, { status: 400 });
+      }
+
+      await pool.query(
+        `INSERT INTO "kuma_package_prices" (package_id, price, original_price, discount_badge, updated_at)
+         VALUES ($1, $2, $3, $4, NOW())
+         ON CONFLICT (package_id) DO UPDATE SET
+           price = EXCLUDED.price,
+           original_price = EXCLUDED.original_price,
+           discount_badge = EXCLUDED.discount_badge,
+           updated_at = NOW()`,
+        [packageId, price, originalPrice, discountBadge]
+      );
+
+      await writeAuditLog(
+        supabaseAdmin,
+        authCheck.user.email,
+        `Mengubah harga paket ${packageId} menjadi Rp ${price.toLocaleString('id-ID')}`,
+        { packageId, price, originalPrice, discountBadge }
+      );
+
+      return NextResponse.json({ ok: true });
+    }
+
+    // D. Toggle / Hapus Promo
+    if (actionType === 'toggle_promo') {
+      const promoId = String(body.promoId || '').trim();
+      const isActive = Boolean(body.isActive);
+      if (!promoId) {
+        return NextResponse.json({ error: 'Promo ID tidak valid.' }, { status: 400 });
+      }
+      await pool.query(`UPDATE "kuma_promos" SET is_active = $1 WHERE id = $2`, [isActive, promoId]);
+      await writeAuditLog(
+        supabaseAdmin,
+        authCheck.user.email,
+        `${isActive ? 'Mengaktifkan' : 'Menonaktifkan'} promo ${promoId}`,
+        { promoId, isActive }
+      );
+      return NextResponse.json({ ok: true });
+    }
+
+    // E. Edit Superpower Detail Event Klien
     const eventId = String(body.eventId || '').trim();
     if (!eventId) {
       return NextResponse.json({ error: 'INVALID_EVENT_ID' }, { status: 400 });
     }
 
     const updatePayload: Record<string, string | number | boolean | null> = {};
+    if (typeof body.slug === 'string' && body.slug.trim()) {
+      const cleanSlug = body.slug
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 64);
+      if (!cleanSlug) {
+        return NextResponse.json({ error: 'Format link/slug tidak valid.' }, { status: 400 });
+      }
+      const { data: dupSlug } = await supabaseAdmin
+        .from('events')
+        .select('id')
+        .eq('slug', cleanSlug)
+        .neq('id', eventId)
+        .maybeSingle();
+      if (dupSlug) {
+        return NextResponse.json({ error: 'Link /e/' + cleanSlug + ' sudah dipakai acara lain.' }, { status: 409 });
+      }
+      updatePayload.slug = cleanSlug;
+    }
     if (typeof body.title === 'string' && body.title.trim()) {
       updatePayload.title = body.title.trim().slice(0, 120);
     }
@@ -518,12 +760,23 @@ export async function PATCH(req: NextRequest) {
   }
 }
 
-// DELETE: Hapus Event Klien Beserta Seluruh Foto di Cloudflare R2
+// DELETE: Hapus Promo atau Hapus Event Klien Beserta Seluruh Foto di Cloudflare R2
 export async function DELETE(req: NextRequest) {
   try {
     const authCheck = await verifyAdminSession();
     if ('error' in authCheck) {
       return NextResponse.json({ error: authCheck.error }, { status: authCheck.status });
+    }
+
+    const promoId = req.nextUrl.searchParams.get('promoId') || '';
+    if (promoId) {
+      await ensureFounderTables();
+      await pool.query(`DELETE FROM "kuma_promos" WHERE id = $1`, [promoId]);
+      const supabaseAdmin = getSupabaseAdmin();
+      await writeAuditLog(supabaseAdmin, authCheck.user.email, `Menghapus kode promo ${promoId}`, {
+        promoId,
+      });
+      return NextResponse.json({ ok: true });
     }
 
     const eventId = req.nextUrl.searchParams.get('eventId') || '';

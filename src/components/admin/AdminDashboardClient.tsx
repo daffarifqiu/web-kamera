@@ -3,33 +3,23 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Plus_Jakarta_Sans } from 'next/font/google';
+import { signOut } from '@/lib/auth-client';
 import { KumaLogo } from '@/components/KumaLogo';
-import { signOut, twoFactor } from '@/lib/auth-client';
-import { KUMA_PACKAGES } from '@/lib/packages';
 
-const jakarta = Plus_Jakarta_Sans({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700', '800'],
-});
+interface AdminUserProps {
+  name: string;
+  email: string;
+  twoFactorEnabled: boolean;
+}
 
-type TabKey =
-  | 'overview'
-  | 'finances'
-  | 'events'
-  | 'analytics'
-  | 'calendar'
-  | 'clients'
-  | 'activity'
-  | 'security';
-
-interface EventItem {
+interface AdminEvent {
   id: string;
   slug: string;
   title: string;
   ownerId: string | null;
   ownerName: string;
   ownerEmail: string;
+  ownerPhone: string;
   eventDate: string | null;
   eventCategory: string;
   packageTier: string;
@@ -46,7 +36,7 @@ interface EventItem {
   totalPhotos: number;
 }
 
-interface PaymentItem {
+interface AdminPayment {
   id: string;
   orderId: string;
   eventId: string | null;
@@ -62,17 +52,41 @@ interface PaymentItem {
   createdAt: string;
 }
 
-interface ClientItem {
+interface AdminClient {
   id: string;
   name: string;
   email: string;
+  phone: string;
   emailVerified: boolean;
   role: string;
   twoFactorEnabled: boolean;
   createdAt: string;
 }
 
-interface ActivityItem {
+interface AdminPackage {
+  id: string;
+  name: string;
+  maxGuests: number;
+  guestLabel: string;
+  price: number;
+  originalPrice?: number;
+  discountBadge?: string;
+}
+
+interface AdminPromo {
+  id: string;
+  code: string;
+  title: string;
+  discountType: 'percent' | 'fixed';
+  discountValue: number;
+  minGuests: number;
+  startsAt: string;
+  expiresAt: string;
+  isActive: boolean;
+  usageCount: number;
+}
+
+interface ActivityLogItem {
   id: string;
   actorEmail: string;
   action: string;
@@ -80,1265 +94,809 @@ interface ActivityItem {
   createdAt: string;
 }
 
-interface SystemLogItem {
-  id: string;
-  level: string;
-  source: string;
-  message: string;
-  createdAt: string;
+function toLocalDateTimeInput(isoOrDate?: string | null): string {
+  const d = isoOrDate && !Number.isNaN(Date.parse(isoOrDate)) ? new Date(isoOrDate) : new Date();
+  const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000);
+  return local.toISOString().slice(0, 16);
 }
 
-interface Props {
-  adminUser: {
-    name: string;
-    email: string;
-    twoFactorEnabled: boolean;
-  };
-}
+type AdminTab = 'overview' | 'events' | 'clients' | 'pricing_promos' | 'payments' | 'logs';
 
-const MONTH_NAMES = [
-  'Januari',
-  'Februari',
-  'Maret',
-  'April',
-  'Mei',
-  'Juni',
-  'Juli',
-  'Agustus',
-  'September',
-  'Oktober',
-  'November',
-  'Desember',
-];
-
-function formatRupiah(val: number): string {
-  return new Intl.NumberFormat('id-ID', {
-    style: 'currency',
-    currency: 'IDR',
-    maximumFractionDigits: 0,
-  }).format(val || 0);
-}
-
-function formatDateID(iso?: string | null): string {
-  if (!iso) return '-';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '-';
-  return d.toLocaleDateString('id-ID', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
-}
-
-function formatDateTimeID(iso?: string | null): string {
-  if (!iso) return '-';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '-';
-  return d.toLocaleString('id-ID', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
-export function AdminDashboardClient({ adminUser }: Props) {
+export function AdminDashboardClient({ adminUser }: { adminUser: AdminUserProps }) {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<TabKey>('overview');
+  const [loggingOut, setLoggingOut] = useState(false);
 
+  const handleLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await signOut();
+      router.push('/login');
+      router.refresh();
+    } finally {
+      setLoggingOut(false);
+    }
+  };
+  const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [loading, setLoading] = useState(true);
-  const [bannerMsg, setBannerMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(
-    null
-  );
+  const [saving, setSaving] = useState(false);
+  const [toast, setToast] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
 
-  const [events, setEvents] = useState<EventItem[]>([]);
-  const [payments, setPayments] = useState<PaymentItem[]>([]);
-  const [clients, setClients] = useState<ClientItem[]>([]);
-  const [activities, setActivities] = useState<ActivityItem[]>([]);
-  const [systemLogs, setSystemLogs] = useState<SystemLogItem[]>([]);
+  const [events, setEvents] = useState<AdminEvent[]>([]);
+  const [payments, setPayments] = useState<AdminPayment[]>([]);
+  const [clients, setClients] = useState<AdminClient[]>([]);
+  const [packages, setPackages] = useState<AdminPackage[]>([]);
+  const [promos, setPromos] = useState<AdminPromo[]>([]);
+  const [activities, setActivities] = useState<ActivityLogItem[]>([]);
 
-  // Filter Keuangan & Pencarian
-  const nowDate = new Date();
-  const [financeMonth, setFinanceMonth] = useState<string>('all');
-  const [financeYear, setFinanceYear] = useState<string>(String(nowDate.getFullYear()));
-  const [financeStatusFilter, setFinanceStatusFilter] = useState<string>('all');
+  // Event View Mode: List vs Calendar
+  const [eventViewMode, setEventViewMode] = useState<'list' | 'calendar'>('list');
   const [eventSearch, setEventSearch] = useState('');
-  const [eventTierFilter, setEventTierFilter] = useState('all');
-  const [clientSearch, setClientSearch] = useState('');
+  const [calendarMonth, setCalendarMonth] = useState(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  });
 
-  // Modal Edit Event (Owner Superpower)
-  const [editingEvent, setEditingEvent] = useState<EventItem | null>(null);
-  const [editTitle, setEditTitle] = useState('');
-  const [editDate, setEditDate] = useState('');
-  const [editTier, setEditTier] = useState('trial_5');
-  const [editMaxGuests, setEditMaxGuests] = useState(5);
-  const [editShots, setEditShots] = useState(24);
-  const [editPaidAmount, setEditPaidAmount] = useState(0);
-  const [editIsPaid, setEditIsPaid] = useState(false);
-  const [editRevealMode, setEditRevealMode] = useState('live');
-  const [editGalleryMode, setEditGalleryMode] = useState('own_only');
-  const [editExpiresAt, setEditExpiresAt] = useState('');
-  const [savingEvent, setSavingEvent] = useState(false);
+  // Modal Action Event Lengkap (Nama, Link/Slug, Jumlah Tamu, Durasi Galeri 1/3 Bulan)
+  const [actionEvent, setActionEvent] = useState<AdminEvent | null>(null);
+  const [actTitle, setActTitle] = useState('');
+  const [actSlug, setActSlug] = useState('');
+  const [actMaxGuests, setActMaxGuests] = useState('50');
+  const [actExpiresAt, setActExpiresAt] = useState('');
 
-  // Modal Catat Transaksi Manual / Komplimen
-  const [showManualTxModal, setShowManualTxModal] = useState(false);
-  const [txEventId, setTxEventId] = useState('');
-  const [txPackageTier, setTxPackageTier] = useState('starter_50');
-  const [txMaxGuests, setTxMaxGuests] = useState(50);
-  const [txAmount, setTxAmount] = useState(149000);
-  const [txMethod, setTxMethod] = useState('Transfer Bank Manual');
-  const [txNote, setTxNote] = useState('');
-  const [savingTx, setSavingTx] = useState(false);
+  // Modal Edit User (Email & Nomor HP)
+  const [editingClient, setEditingClient] = useState<AdminClient | null>(null);
+  const [editUserName, setEditUserName] = useState('');
+  const [editUserEmail, setEditUserEmail] = useState('');
+  const [editUserPhone, setEditUserPhone] = useState('');
+  const [editUserRole, setEditUserRole] = useState('host');
 
-  // State 2FA Owner
-  const [is2FAEnabled, setIs2FAEnabled] = useState(adminUser.twoFactorEnabled);
-  const [passwordFor2FA, setPasswordFor2FA] = useState('');
-  const [totpUri, setTotpUri] = useState<string | null>(null);
-  const [backupCodes, setBackupCodes] = useState<string[]>([]);
-  const [verifyCode, setVerifyCode] = useState('');
-  const [securityMsg, setSecurityMsg] = useState<string | null>(null);
-  const [loading2FA, setLoading2FA] = useState(false);
+  // Form Harga Paket
+  const [priceDrafts, setPriceDrafts] = useState<
+    Record<string, { price: string; originalPrice: string; discountBadge: string }>
+  >({});
 
-  const notify = (type: 'ok' | 'err', text: string) => {
-    setBannerMsg({ type, text });
-    window.setTimeout(() => setBannerMsg(null), 4500);
+  // Form Buat Promo Berdurasi
+  const [promoCode, setPromoCode] = useState('');
+  const [promoTitle, setPromoTitle] = useState('');
+  const [promoType, setPromoType] = useState<'percent' | 'fixed'>('percent');
+  const [promoValue, setPromoValue] = useState('20');
+  const [promoMinGuests, setPromoMinGuests] = useState('25');
+  const [promoStartsAt, setPromoStartsAt] = useState(() => {
+    const d = new Date();
+    d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+    return d.toISOString().slice(0, 16);
+  });
+  const [promoExpiresAt, setPromoExpiresAt] = useState(() => {
+    const d = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+    return d.toISOString().slice(0, 16);
+  });
+
+  const notify = (type: 'ok' | 'err', msg: string) => {
+    setToast({ type, msg });
+    setTimeout(() => setToast(null), 4000);
   };
 
-  const loadCommandCenterData = useCallback(async () => {
+  const loadData = useCallback(async () => {
     setLoading(true);
     try {
       const res = await fetch('/api/admin/overview', { cache: 'no-store' });
       const data = await res.json();
-      if (res.ok && data.ok) {
-        setEvents(data.events || []);
-        setPayments(data.payments || []);
-        setClients(data.clients || []);
-        setActivities(data.activities || []);
-        setSystemLogs(data.systemLogs || []);
-        if ((data.events || []).length > 0 && !txEventId) {
-          setTxEventId(data.events[0].id);
-        }
+      if (!res.ok) {
+        notify('err', data.error || 'Gagal memuat data Founder HQ.');
+        return;
       }
+      setEvents(data.events || []);
+      setPayments(data.payments || []);
+      setClients(data.clients || []);
+      setPackages(data.packages || []);
+      setPromos(data.promos || []);
+      setActivities(data.activities || []);
+
+      const drafts: Record<
+        string,
+        { price: string; originalPrice: string; discountBadge: string }
+      > = {};
+      for (const p of data.packages || []) {
+        drafts[p.id] = {
+          price: String(p.price ?? 0),
+          originalPrice: p.originalPrice ? String(p.originalPrice) : '',
+          discountBadge: p.discountBadge || '',
+        };
+      }
+      setPriceDrafts(drafts);
+    } catch {
+      notify('err', 'Koneksi terputus saat memuat dashboard.');
     } finally {
       setLoading(false);
     }
-  }, [txEventId]);
+  }, []);
 
   useEffect(() => {
-    void loadCommandCenterData();
-  }, [loadCommandCenterData]);
+    loadData();
+  }, [loadData]);
 
-  // Agregasi Metrik Keuangan & Analitik
-  const metrics = useMemo(() => {
-    const paidTx = payments.filter((p) => p.status === 'paid');
-    const pendingTx = payments.filter((p) => p.status === 'pending');
-
-    const totalRevenue = paidTx.reduce((s, p) => s + p.amount, 0);
-    const pendingRevenue = pendingTx.reduce((s, p) => s + p.amount, 0);
-
-    const now = new Date();
-    const curMonth = now.getMonth();
-    const curYear = now.getFullYear();
-    const prevMonth = curMonth === 0 ? 11 : curMonth - 1;
-    const prevYear = curMonth === 0 ? curYear - 1 : curYear;
-
-    const thisMonthRev = paidTx
-      .filter((p) => {
-        const d = new Date(p.paidAt || p.createdAt);
-        return d.getMonth() === curMonth && d.getFullYear() === curYear;
-      })
-      .reduce((s, p) => s + p.amount, 0);
-
-    const lastMonthRev = paidTx
-      .filter((p) => {
-        const d = new Date(p.paidAt || p.createdAt);
-        return d.getMonth() === prevMonth && d.getFullYear() === prevYear;
-      })
-      .reduce((s, p) => s + p.amount, 0);
-
-    const momGrowth =
-      lastMonthRev > 0
-        ? Math.round(((thisMonthRev - lastMonthRev) / lastMonthRev) * 100)
-        : thisMonthRev > 0
-        ? 100
-        : 0;
-
-    const nonComplimentaryPaid = paidTx.filter((p) => p.amount > 0);
-    const aov =
-      nonComplimentaryPaid.length > 0
-        ? Math.round(
-            nonComplimentaryPaid.reduce((s, p) => s + p.amount, 0) /
-              nonComplimentaryPaid.length
-          )
-        : 0;
-
+  // Statistik & Grafik Penjualan 14 Hari Terakhir
+  const stats = useMemo(() => {
+    const paidPayments = payments.filter((p) => p.status === 'paid');
+    const totalRevenue = paidPayments.reduce((acc, p) => acc + p.amount, 0);
+    const totalPhotos = events.reduce((acc, e) => acc + e.totalPhotos, 0);
     const paidEventsCount = events.filter((e) => e.isPaid).length;
-    const conversionRate =
-      events.length > 0 ? Math.round((paidEventsCount / events.length) * 100) : 0;
 
-    const activeEventsCount = events.filter((e) => new Date(e.expiresAt) > now).length;
-    const totalPhotos = events.reduce((s, e) => s + e.totalPhotos, 0);
-    const totalGuests = events.reduce((s, e) => s + e.activeGuests, 0);
-
-    // Grafik Tren 6 Bulan Terakhir
-    const monthlyTrend: { label: string; revenue: number; eventsCount: number }[] = [];
-    for (let i = 5; i >= 0; i--) {
-      const target = new Date(curYear, curMonth - i, 1);
-      const m = target.getMonth();
-      const y = target.getFullYear();
-      const rev = paidTx
-        .filter((p) => {
-          const d = new Date(p.paidAt || p.createdAt);
-          return d.getMonth() === m && d.getFullYear() === y;
-        })
-        .reduce((s, p) => s + p.amount, 0);
-
-      const evCount = events.filter((e) => {
-        const d = new Date(e.createdAt);
-        return d.getMonth() === m && d.getFullYear() === y;
-      }).length;
-
-      monthlyTrend.push({
-        label: `${MONTH_NAMES[m].slice(0, 3)} ${String(y).slice(2)}`,
-        revenue: rev,
-        eventsCount: evCount,
-      });
+    // Grafik 14 hari terakhir
+    const days: { dateKey: string; label: string; revenue: number; count: number }[] = [];
+    for (let i = 13; i >= 0; i--) {
+      const d = new Date();
+      d.setDate(d.getDate() - i);
+      const key = d.toISOString().slice(0, 10);
+      const label = d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' });
+      days.push({ dateKey: key, label, revenue: 0, count: 0 });
     }
 
-    // Breakdown Omzet per Paket
-    const tierBreakdownMap = new Map<string, { tier: string; count: number; revenue: number }>();
-    for (const p of paidTx) {
-      const key = p.packageTier || 'lainnya';
-      const cur = tierBreakdownMap.get(key) || { tier: key, count: 0, revenue: 0 };
-      cur.count += 1;
-      cur.revenue += p.amount;
-      tierBreakdownMap.set(key, cur);
+    for (const p of paidPayments) {
+      const rawDate = p.paidAt || p.createdAt;
+      if (!rawDate) continue;
+      const key = new Date(rawDate).toISOString().slice(0, 10);
+      const bucket = days.find((d) => d.dateKey === key);
+      if (bucket) {
+        bucket.revenue += p.amount;
+        bucket.count += 1;
+      }
     }
-    const tierBreakdown = Array.from(tierBreakdownMap.values()).sort(
-      (a, b) => b.revenue - a.revenue
-    );
+
+    const maxDailyRevenue = Math.max(1, ...days.map((d) => d.revenue));
+
+    // Acara yang akan datang (hari ini ke depan)
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const upcomingEvents = events
+      .filter((ev) => ev.eventDate && new Date(ev.eventDate) >= todayStart)
+      .sort(
+        (a, b) =>
+          new Date(a.eventDate || 0).getTime() - new Date(b.eventDate || 0).getTime()
+      )
+      .slice(0, 6);
 
     return {
       totalRevenue,
-      pendingRevenue,
-      thisMonthRev,
-      lastMonthRev,
-      momGrowth,
-      aov,
-      paidEventsCount,
-      conversionRate,
-      activeEventsCount,
       totalPhotos,
-      totalGuests,
-      monthlyTrend,
-      tierBreakdown,
+      paidEventsCount,
+      days,
+      maxDailyRevenue,
+      upcomingEvents,
     };
-  }, [payments, events]);
-
-  // Filter Transaksi Tab Finances
-  const filteredPayments = useMemo(() => {
-    return payments.filter((p) => {
-      const d = new Date(p.paidAt || p.createdAt);
-      if (financeYear !== 'all' && String(d.getFullYear()) !== financeYear) {
-        return false;
-      }
-      if (financeMonth !== 'all' && String(d.getMonth()) !== financeMonth) {
-        return false;
-      }
-      if (financeStatusFilter !== 'all' && p.status !== financeStatusFilter) {
-        return false;
-      }
-      return true;
-    });
-  }, [payments, financeYear, financeMonth, financeStatusFilter]);
-
-  const filteredFinanceSummary = useMemo(() => {
-    const paid = filteredPayments
-      .filter((p) => p.status === 'paid')
-      .reduce((s, p) => s + p.amount, 0);
-    const pending = filteredPayments
-      .filter((p) => p.status === 'pending')
-      .reduce((s, p) => s + p.amount, 0);
-    const compCount = filteredPayments.filter(
-      (p) => p.status === 'paid' && p.amount === 0
-    ).length;
-    return { paid, pending, compCount, count: filteredPayments.length };
-  }, [filteredPayments]);
+  }, [events, payments]);
 
   // Filter Event
   const filteredEvents = useMemo(() => {
     const q = eventSearch.trim().toLowerCase();
-    return events.filter((ev) => {
-      if (eventTierFilter === 'paid' && !ev.isPaid) return false;
-      if (eventTierFilter === 'trial' && ev.isPaid) return false;
-      if (!q) return true;
-      return (
+    if (!q) return events;
+    return events.filter(
+      (ev) =>
         ev.title.toLowerCase().includes(q) ||
         ev.slug.toLowerCase().includes(q) ||
-        ev.ownerEmail.toLowerCase().includes(q)
-      );
-    });
-  }, [events, eventSearch, eventTierFilter]);
-
-  // Filter Klien
-  const filteredClients = useMemo(() => {
-    const q = clientSearch.trim().toLowerCase();
-    if (!q) return clients;
-    return clients.filter(
-      (c) => c.name.toLowerCase().includes(q) || c.email.toLowerCase().includes(q)
+        ev.ownerEmail.toLowerCase().includes(q) ||
+        ev.ownerName.toLowerCase().includes(q)
     );
-  }, [clients, clientSearch]);
+  }, [events, eventSearch]);
 
-  // Ekspor Laporan Keuangan ke CSV Excel Indonesia
-  const handleExportFinanceCSV = () => {
-    const header = [
-      'Order ID',
-      'Tanggal Transaksi',
-      'Nama Acara',
-      'Slug',
-      'Email Klien',
-      'Paket',
-      'Nominal (IDR)',
-      'Status',
-      'Metode Pembayaran',
-    ];
+  // Grid Kalender Bulanan
+  const calendarDays = useMemo(() => {
+    const year = calendarMonth.getFullYear();
+    const month = calendarMonth.getMonth();
+    const firstDayOfWeek = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
 
-    const rows = filteredPayments.map((p) => [
-      p.orderId,
-      formatDateTimeID(p.paidAt || p.createdAt),
-      `"${p.eventTitle.replace(/"/g, '""')}"`,
-      p.eventSlug,
-      p.ownerEmail,
-      p.packageTier,
-      String(p.amount),
-      p.status.toUpperCase(),
-      `"${p.paymentMethod.replace(/"/g, '""')}"`,
-    ]);
+    const cells: { day: number | null; dateStr: string; items: AdminEvent[] }[] = [];
+    for (let i = 0; i < firstDayOfWeek; i++) {
+      cells.push({ day: null, dateStr: '', items: [] });
+    }
 
-    const csvContent =
-      '\uFEFF' + [header.join(';'), ...rows.map((r) => r.join(';'))].join('\n');
+    for (let d = 1; d <= daysInMonth; d++) {
+      const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const matched = events.filter((ev) => ev.eventDate && ev.eventDate.startsWith(dateStr));
+      cells.push({ day: d, dateStr, items: matched });
+    }
+    return cells;
+  }, [calendarMonth, events]);
 
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `Laporan-Keuangan-Kuma-${financeYear}-${financeMonth}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
-    notify('ok', 'Laporan keuangan .CSV berhasil diunduh (siap buka di Excel).');
-  };
-
-  // Buka Modal Edit Event
-  const openEditEventModal = (ev: EventItem) => {
-    setEditingEvent(ev);
-    setEditTitle(ev.title);
-    setEditDate(ev.eventDate ? ev.eventDate.slice(0, 10) : '');
-    setEditTier(ev.packageTier);
-    setEditMaxGuests(ev.maxGuests);
-    setEditShots(ev.shotsPerGuest);
-    setEditPaidAmount(ev.paidAmount);
-    setEditIsPaid(ev.isPaid);
-    setEditRevealMode(ev.revealMode);
-    setEditGalleryMode(ev.guestGalleryMode);
-    setEditExpiresAt(ev.expiresAt ? ev.expiresAt.slice(0, 10) : '');
-  };
-
-  const handleSaveEventSuperpower = async (e: React.FormEvent) => {
+  // Handler Simpan Perubahan Email & Nomor HP User
+  const handleSaveClient = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingEvent) return;
-    setSavingEvent(true);
+    if (!editingClient) return;
+    setSaving(true);
     try {
       const res = await fetch('/api/admin/overview', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          actionType: 'update_event',
-          eventId: editingEvent.id,
-          title: editTitle,
-          eventDate: editDate,
-          packageTier: editTier,
-          maxGuests: Number(editMaxGuests),
-          shotsPerGuest: Number(editShots),
-          paidAmount: Number(editPaidAmount),
-          isPaid: editIsPaid,
-          revealMode: editRevealMode,
-          guestGalleryMode: editGalleryMode,
-          expiresAt: editExpiresAt ? new Date(`${editExpiresAt}T23:59:59`).toISOString() : undefined,
+          actionType: 'update_user',
+          userId: editingClient.id,
+          name: editUserName,
+          email: editUserEmail,
+          phone: editUserPhone,
+          role: editUserRole,
         }),
       });
-      if (res.ok) {
-        setEditingEvent(null);
-        await loadCommandCenterData();
-        notify('ok', `Konfigurasi acara "${editTitle}" berhasil diperbarui.`);
-      } else {
-        notify('err', 'Gagal menyimpan perubahan acara.');
+      const data = await res.json();
+      if (!res.ok) {
+        notify('err', data.error || 'Gagal memperbarui data user.');
+        return;
       }
+      notify('ok', 'Email & kontak user berhasil diperbarui.');
+      setEditingClient(null);
+      await loadData();
     } finally {
-      setSavingEvent(false);
+      setSaving(false);
     }
   };
 
-  const handleDeleteEvent = async (ev: EventItem) => {
-    const confirmed = window.confirm(
-      `PERINGATAN PERMANEN:\nHapus acara "${ev.title}" (/${ev.slug}) beserta ${ev.totalPhotos} foto di Cloudflare R2?\n\nTindakan ini tidak dapat dibatalkan.`
-    );
-    if (!confirmed) return;
-
-    const res = await fetch(`/api/admin/overview?eventId=${encodeURIComponent(ev.id)}`, {
-      method: 'DELETE',
-    });
-    if (res.ok) {
-      await loadCommandCenterData();
-      notify('ok', `Acara "${ev.title}" dan arsip R2 berhasil dihapus permanen.`);
-    } else {
-      notify('err', 'Gagal menghapus acara.');
+  // Handler Simpan Perubahan Harga Paket
+  const handleSavePackagePrice = async (pkgId: string) => {
+    const draft = priceDrafts[pkgId];
+    if (!draft) return;
+    setSaving(true);
+    try {
+      const res = await fetch('/api/admin/overview', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          actionType: 'update_package_price',
+          packageId: pkgId,
+          price: Number(draft.price || 0),
+          originalPrice: draft.originalPrice ? Number(draft.originalPrice) : null,
+          discountBadge: draft.discountBadge,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        notify('err', data.error || 'Gagal menyimpan harga paket.');
+        return;
+      }
+      notify('ok', `Harga paket ${pkgId} berhasil diperbarui!`);
+      await loadData();
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handleCreateManualTx = async (e: React.FormEvent) => {
+  // Handler Buat Promo Berdurasi Waktu
+  const handleCreatePromo = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!txEventId) return;
-    setSavingTx(true);
+    setSaving(true);
     try {
       const res = await fetch('/api/admin/overview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          eventId: txEventId,
-          packageTier: txPackageTier,
-          maxGuests: Number(txMaxGuests),
-          amount: Number(txAmount),
-          paymentMethod: txMethod,
-          note: txNote,
+          actionType: 'create_promo',
+          code: promoCode,
+          title: promoTitle,
+          discountType: promoType,
+          discountValue: Number(promoValue),
+          minGuests: Number(promoMinGuests),
+          startsAt: new Date(promoStartsAt).toISOString(),
+          expiresAt: new Date(promoExpiresAt).toISOString(),
         }),
       });
       const data = await res.json();
-      if (res.ok && data.ok) {
-        setShowManualTxModal(false);
-        setTxNote('');
-        await loadCommandCenterData();
-        notify(
-          'ok',
-          `Transaksi ${data.orderId} berhasil dicatat & paket klien langsung diaktifkan.`
-        );
-      } else {
-        notify('err', data.error || 'Gagal mencatat transaksi.');
+      if (!res.ok) {
+        notify('err', data.error || 'Gagal membuat kode promo.');
+        return;
       }
+      notify('ok', `Kode promo ${promoCode.toUpperCase()} aktif!`);
+      setPromoCode('');
+      setPromoTitle('');
+      await loadData();
     } finally {
-      setSavingTx(false);
+      setSaving(false);
     }
   };
 
-  const handleOverridePaymentStatus = async (
-    payment: PaymentItem,
-    nextStatus: 'settlement' | 'failed'
-  ) => {
-    const label = nextStatus === 'settlement' ? 'Tandai LUNAS' : 'Batalkan';
-    if (!window.confirm(`${label} invoice ${payment.orderId} (${formatRupiah(payment.amount)})?`)) {
-      return;
-    }
-
-    const res = await fetch('/api/admin/overview', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        actionType: 'update_payment',
-        paymentId: payment.id,
-        status: nextStatus,
-      }),
-    });
-
-    if (res.ok) {
-      await loadCommandCenterData();
-      notify('ok', `Status invoice ${payment.orderId} berhasil diperbarui.`);
-    } else {
-      notify('err', 'Gagal mengubah status invoice.');
+  const handleTogglePromo = async (promo: AdminPromo) => {
+    setSaving(true);
+    try {
+      await fetch('/api/admin/overview', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          actionType: 'toggle_promo',
+          promoId: promo.id,
+          isActive: !promo.isActive,
+        }),
+      });
+      await loadData();
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handleToggleClientRole = async (client: ClientItem) => {
-    const nextRole = client.role === 'admin' ? 'host' : 'admin';
+  const handleDeletePromo = async (promoId: string) => {
+    if (!confirm('Hapus kode promo ini permanen?')) return;
+    setSaving(true);
+    try {
+      await fetch(`/api/admin/overview?promoId=${encodeURIComponent(promoId)}`, {
+        method: 'DELETE',
+      });
+      notify('ok', 'Promo dihapus.');
+      await loadData();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Simpan Pengaturan Lengkap Event dari Modal Action
+  const handleSaveEventAction = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!actionEvent) return;
+    setSaving(true);
+    try {
+      const parsedGuests = Math.max(1, Math.floor(Number(actMaxGuests) || 5));
+      const matchedPkg =
+        packages.find((p) => p.maxGuests === parsedGuests)?.id ||
+        (parsedGuests >= 999999 ? 'unlimited' : `custom_${parsedGuests}`);
+
+      const payload: Record<string, unknown> = {
+        actionType: 'update_event',
+        eventId: actionEvent.id,
+        title: actTitle.trim(),
+        slug: actSlug.trim(),
+        maxGuests: parsedGuests,
+        packageTier: matchedPkg,
+        isPaid: parsedGuests > 5 ? true : actionEvent.isPaid,
+      };
+
+      if (actExpiresAt && !Number.isNaN(Date.parse(actExpiresAt))) {
+        payload.expiresAt = new Date(actExpiresAt).toISOString();
+      }
+
+      const res = await fetch('/api/admin/overview', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        notify('err', data.error || 'Gagal menyimpan pengaturan acara.');
+        return;
+      }
+
+      notify('ok', `Pengaturan acara "${actTitle}" berhasil diperbarui!`);
+      setActionEvent(null);
+      await loadData();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteEvent = async (ev: AdminEvent) => {
     if (
-      !window.confirm(
-        `Ubah hak akses ${client.email} menjadi ${nextRole.toUpperCase()}?`
+      !confirm(
+        `Hapus permanen acara "${ev.title}" beserta seluruh ${ev.totalPhotos} foto di R2?`
       )
     ) {
       return;
     }
-
-    const res = await fetch('/api/admin/overview', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        actionType: 'update_user',
-        userId: client.id,
-        role: nextRole,
-      }),
-    });
-
-    if (res.ok) {
-      await loadCommandCenterData();
-      notify('ok', `Role ${client.email} diubah menjadi ${nextRole}.`);
-    }
-  };
-
-  const handleSignOut = async () => {
-    await signOut();
-    router.push('/login');
-    router.refresh();
-  };
-
-  const handleEnable2FA = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoading2FA(true);
-    setSecurityMsg(null);
+    setSaving(true);
     try {
-      const res = await twoFactor.enable({ password: passwordFor2FA });
-      if (res.error) {
-        setSecurityMsg('Kata sandi tidak sesuai. Gagal membuat kunci 2FA.');
-        setLoading2FA(false);
-        return;
+      const res = await fetch(`/api/admin/overview?eventId=${encodeURIComponent(ev.id)}`, {
+        method: 'DELETE',
+      });
+      if (res.ok) {
+        notify('ok', `Acara "${ev.title}" beserta file R2 berhasil dihapus.`);
+        await loadData();
       }
-      const payload = res.data as { totpURI?: string; backupCodes?: string[] } | undefined;
-      if (payload?.totpURI) {
-        setTotpUri(payload.totpURI);
-        setBackupCodes(payload.backupCodes || []);
-      }
-    } catch {
-      setSecurityMsg('Terjadi kesalahan saat mengaktifkan 2FA.');
     } finally {
-      setLoading2FA(false);
+      setSaving(false);
     }
   };
 
-  const handleConfirm2FASetup = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoading2FA(true);
-    setSecurityMsg(null);
-    try {
-      const res = await twoFactor.verifyTotp({ code: verifyCode });
-      if (res.error) {
-        setSecurityMsg('Kode 6 digit belum cocok. Periksa aplikasi Authenticator.');
-        setLoading2FA(false);
-        return;
-      }
-      setTotpUri(null);
-      setIs2FAEnabled(true);
-      setSecurityMsg('2FA aktif! Akun Founder HQ sekarang terlindungi lapisan ganda.');
-    } finally {
-      setLoading2FA(false);
-    }
+  // Ekspor Laporan CSV
+  const handleExportCsv = () => {
+    const rows = [
+      ['Order ID', 'Acara', 'Email Host', 'Paket', 'Nominal (Rp)', 'Status', 'Tanggal'],
+      ...payments.map((p) => [
+        p.orderId,
+        `"${p.eventTitle.replace(/"/g, '""')}"`,
+        p.ownerEmail,
+        p.packageTier,
+        String(p.amount),
+        p.status,
+        p.paidAt || p.createdAt,
+      ]),
+    ];
+    const csv = rows.map((r) => r.join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `laporan-penjualan-kuma-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
-
-  const navTabs: { key: TabKey; label: string }[] = [
-    { key: 'overview', label: 'Overview' },
-    { key: 'finances', label: 'Finances' },
-    { key: 'events', label: `Events (${events.length})` },
-    { key: 'analytics', label: 'Analytics' },
-    { key: 'calendar', label: 'Calendar' },
-    { key: 'clients', label: `Clients (${clients.length})` },
-    { key: 'activity', label: 'Activity' },
-    { key: 'security', label: 'Security & 2FA' },
-  ];
-
-  const maxTrendRev = Math.max(
-    1,
-    ...metrics.monthlyTrend.map((m) => m.revenue)
-  );
 
   return (
-    <div className={`${jakarta.className} min-h-svh bg-[#F7F4EF] text-[#1C1B19]`}>
-      {/* Top Header */}
-      <header className="sticky top-0 z-30 bg-[#F7F4EF]/95 backdrop-blur border-b border-[#E5DEC9]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+    <div className="min-h-screen bg-[#F7F4EF] text-[#1C1B19]">
+      {/* Toast Notification */}
+      {toast && (
+        <div
+          className={`fixed bottom-5 right-5 z-50 px-5 py-3.5 rounded-2xl text-xs font-bold shadow-xl border ${
+            toast.type === 'ok'
+              ? 'bg-[#1C1B19] text-[#F7F4EF] border-[#AD5D4E]'
+              : 'bg-red-900 text-white border-red-700'
+          }`}
+        >
+          {toast.msg}
+        </div>
+      )}
+
+      {/* Top Bar Founder HQ */}
+      <header className="sticky top-0 z-30 bg-[#F7F4EF]/90 backdrop-blur-xl border-b border-[#E6DDD2]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <Link href="/" className="flex items-center gap-2.5">
+            <Link href="/">
               <KumaLogo className="h-7 w-auto" />
             </Link>
-            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-[#1C1B19] text-[#F7F4EF]">
-              Founder HQ
+            <span className="font-mono text-[10px] uppercase tracking-widest px-2.5 py-1 rounded-full bg-[#AD5D4E] text-white font-bold">
+              FOUNDER HQ
             </span>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-3">
+            <span className="hidden sm:inline font-mono text-xs text-[#57534E]">
+              {adminUser.email}
+            </span>
             <button
               type="button"
-              onClick={() => setShowManualTxModal(true)}
-              className="px-3.5 py-2 rounded-full text-xs font-semibold bg-[#B83A2D] text-[#F7F4EF] hover:bg-[#9E3125] transition cursor-pointer"
+              onClick={loadData}
+              disabled={loading}
+              className="px-3.5 py-2 rounded-full bg-white border border-[#E6DDD2] hover:border-[#AD5D4E] text-xs font-bold transition cursor-pointer"
             >
-              + Catat Transaksi / Komplimen
+              {loading ? 'Memuat...' : '↻ Refresh'}
             </button>
             <Link
-              href="/create"
-              className="hidden sm:inline-flex px-3.5 py-2 rounded-full text-xs font-semibold border border-[#D4CCB8] bg-white hover:bg-[#EFECE4] transition"
+              href="/dashboard?asOwner=1"
+              className="px-4 py-2 rounded-full bg-[#1C1B19] text-[#F7F4EF] text-xs font-bold"
             >
-              + Buat Event
+              Mode Host
             </Link>
             <button
               type="button"
-              onClick={handleSignOut}
-              className="px-3 py-2 rounded-full text-xs font-medium text-[#6B665E] hover:text-[#1C1B19] cursor-pointer"
+              onClick={handleLogout}
+              disabled={loggingOut}
+              className="px-4 py-2 rounded-full bg-red-50 hover:bg-red-600 text-red-700 hover:text-white border border-red-200 text-xs font-bold transition cursor-pointer disabled:opacity-50"
             >
-              Keluar
+              {loggingOut ? 'Keluar...' : 'Keluar'}
             </button>
           </div>
         </div>
 
         {/* Navigation Tabs */}
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 overflow-x-auto">
-          <nav className="flex items-center gap-1.5 pb-2.5">
-            {navTabs.map((t) => {
-              const active = activeTab === t.key;
-              return (
-                <button
-                  key={t.key}
-                  type="button"
-                  onClick={() => setActiveTab(t.key)}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
-                    active
-                      ? 'bg-[#1C1B19] text-[#F7F4EF]'
-                      : 'text-[#6B665E] hover:bg-[#EAE4D7] hover:text-[#1C1B19]'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              );
-            })}
-          </nav>
+        <div className="max-w-7xl mx-auto px-4 sm:px-8 flex gap-2 overflow-x-auto pb-3 pt-1">
+          {[
+            { id: 'overview', label: 'Overview & Grafik' },
+            { id: 'events', label: `Acara (${events.length})` },
+            { id: 'clients', label: `User & Kontak (${clients.length})` },
+            { id: 'pricing_promos', label: 'Harga & Promo' },
+            { id: 'payments', label: `Transaksi (${payments.length})` },
+            { id: 'logs', label: 'Audit Log' },
+          ].map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setActiveTab(t.id as AdminTab)}
+              className={`px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+                activeTab === t.id
+                  ? 'bg-[#AD5D4E] text-white shadow-xs'
+                  : 'bg-white/80 text-[#57534E] border border-[#E6DDD2] hover:text-[#1C1B19]'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
-        {bannerMsg && (
-          <div
-            className={`p-3.5 rounded-2xl text-xs sm:text-sm font-medium border ${
-              bannerMsg.type === 'ok'
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                : 'bg-red-50 border-red-200 text-red-900'
-            }`}
-          >
-            {bannerMsg.text}
-          </div>
-        )}
+      <main className="max-w-7xl mx-auto px-4 sm:px-8 py-8 space-y-8">
+        {/* ================= TAB 1: OVERVIEW & GRAFIK PENJUALAN ================= */}
+        {activeTab === 'overview' && (
+          <div className="space-y-8">
+            {/* KPI Cards */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              {[
+                {
+                  label: 'TOTAL OMZET LUNAS',
+                  value: `Rp ${stats.totalRevenue.toLocaleString('id-ID')}`,
+                  sub: `${payments.filter((p) => p.status === 'paid').length} transaksi sukses`,
+                },
+                {
+                  label: 'ACARA BERBAYAR / TOTAL',
+                  value: `${stats.paidEventsCount} / ${events.length}`,
+                  sub: `${stats.upcomingEvents.length} acara akan datang`,
+                },
+                {
+                  label: 'TOTAL FOTO GALERI KUMA',
+                  value: stats.totalPhotos.toLocaleString('id-ID'),
+                  sub: 'Tersimpan aman di R2',
+                },
+                {
+                  label: 'AKUN HOST TERDAFTAR',
+                  value: clients.length.toLocaleString('id-ID'),
+                  sub: `${promos.filter((p) => p.isActive).length} promo aktif`,
+                },
+              ].map((kpi) => (
+                <div
+                  key={kpi.label}
+                  className="rounded-3xl bg-white/85 border border-[#E6DDD2] p-5 sm:p-6 space-y-1.5"
+                >
+                  <p className="font-mono text-[10px] uppercase tracking-wider text-[#78716C] font-bold">
+                    {kpi.label}
+                  </p>
+                  <p className="font-serif text-2xl sm:text-3xl font-bold text-[#1C1B19]">
+                    {kpi.value}
+                  </p>
+                  <p className="font-mono text-[10px] text-[#AD5D4E] font-semibold">
+                    {kpi.sub}
+                  </p>
+                </div>
+              ))}
+            </div>
 
-        {loading ? (
-          <div className="py-20 text-center text-sm text-[#6B665E]">
-            Memuat data operasional & keuangan Founder HQ...
-          </div>
-        ) : (
-          <>
-            {/* ================= TAB 1: OVERVIEW ================= */}
-            {activeTab === 'overview' && (
-              <div className="space-y-6">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            {/* Grafik Penjualan 14 Hari Terakhir + Acara Akan Datang */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              {/* Grafik Penjualan */}
+              <div className="lg:col-span-2 rounded-3xl bg-white/85 border border-[#E6DDD2] p-6 space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
-                      Halo, {adminUser.name}
-                    </h1>
-                    <p className="text-xs sm:text-sm text-[#6B665E]">
-                      Ringkasan performa bisnis, omzet masuk, dan kendali operasional kuma.
-                    </p>
+                    <span className="font-mono text-[10px] uppercase tracking-widest text-[#AD5D4E] font-bold">
+                      TREN OMZET HARIAN
+                    </span>
+                    <h2 className="font-serif text-2xl text-[#1C1B19]">
+                      Grafik Penjualan 14 Hari Terakhir
+                    </h2>
                   </div>
                   <button
                     type="button"
-                    onClick={() => void loadCommandCenterData()}
-                    className="self-start px-3.5 py-2 rounded-xl text-xs font-semibold border border-[#DCD4C0] bg-white hover:bg-[#EFECE4] cursor-pointer"
+                    onClick={handleExportCsv}
+                    className="px-4 py-2 rounded-full bg-[#FAF7F2] border border-[#E6DDD2] hover:border-[#AD5D4E] text-xs font-bold cursor-pointer"
                   >
-                    Refresh Data
+                    ↓ Ekspor CSV
                   </button>
                 </div>
 
-                {/* KPI Grid */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                  <div className="p-5 rounded-2xl bg-white border border-[#E5DEC9]">
-                    <p className="text-xs font-medium text-[#6B665E]">Total Omzet Lunas</p>
-                    <p className="text-2xl font-extrabold mt-1 text-[#1C1B19]">
-                      {formatRupiah(metrics.totalRevenue)}
-                    </p>
-                    <p className="text-xs mt-2 text-emerald-700 font-semibold">
-                      Bulan ini: {formatRupiah(metrics.thisMonthRev)} (
-                      {metrics.momGrowth >= 0 ? `+${metrics.momGrowth}%` : `${metrics.momGrowth}%`}{' '}
-                      MoM)
-                    </p>
-                  </div>
-
-                  <div className="p-5 rounded-2xl bg-white border border-[#E5DEC9]">
-                    <p className="text-xs font-medium text-[#6B665E]">Konversi Trial → Paid</p>
-                    <p className="text-2xl font-extrabold mt-1">{metrics.conversionRate}%</p>
-                    <p className="text-xs mt-2 text-[#6B665E]">
-                      {metrics.paidEventsCount} event berbayar dari {events.length} total event
-                    </p>
-                  </div>
-
-                  <div className="p-5 rounded-2xl bg-white border border-[#E5DEC9]">
-                    <p className="text-xs font-medium text-[#6B665E]">Average Order Value</p>
-                    <p className="text-2xl font-extrabold mt-1">{formatRupiah(metrics.aov)}</p>
-                    <p className="text-xs mt-2 text-amber-700 font-medium">
-                      Pending invoice: {formatRupiah(metrics.pendingRevenue)}
-                    </p>
-                  </div>
-
-                  <div className="p-5 rounded-2xl bg-white border border-[#E5DEC9]">
-                    <p className="text-xs font-medium text-[#6B665E]">Volume Foto & Tamu</p>
-                    <p className="text-2xl font-extrabold mt-1">
-                      {metrics.totalPhotos.toLocaleString('id-ID')} foto
-                    </p>
-                    <p className="text-xs mt-2 text-[#6B665E]">
-                      {metrics.totalGuests.toLocaleString('id-ID')} tamu aktif di{' '}
-                      {metrics.activeEventsCount} ruang aktif
-                    </p>
-                  </div>
-                </div>
-
-                {/* Grafik Tren Omzet 6 Bulan & Breakdown Paket */}
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-                  <div className="lg:col-span-2 p-5 rounded-2xl bg-white border border-[#E5DEC9]">
-                    <div className="flex items-center justify-between mb-4">
-                      <div>
-                        <h2 className="text-sm font-bold">Tren Pendapatan 6 Bulan Terakhir</h2>
-                        <p className="text-xs text-[#6B665E]">
-                          Akumulasi pembayaran lunas (QRIS Midtrans & Transfer Manual)
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('finances')}
-                        className="text-xs font-semibold text-[#B83A2D] hover:underline cursor-pointer"
+                {/* Bar Chart */}
+                <div className="h-56 pt-6 flex items-end gap-2 sm:gap-3 border-b border-[#EDE6DC] pb-2">
+                  {stats.days.map((d) => {
+                    const heightPct =
+                      d.revenue === 0
+                        ? 4
+                        : Math.max(12, Math.round((d.revenue / stats.maxDailyRevenue) * 100));
+                    return (
+                      <div
+                        key={d.dateKey}
+                        className="flex-1 flex flex-col items-center gap-2 group relative h-full justify-end"
                       >
-                        Buka Pembukuan →
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-6 gap-3 items-end h-44 pt-4">
-                      {metrics.monthlyTrend.map((m) => {
-                        const heightPct = Math.max(8, Math.round((m.revenue / maxTrendRev) * 100));
-                        return (
-                          <div key={m.label} className="flex flex-col items-center gap-2 h-full justify-end">
-                            <span className="text-[10px] font-semibold text-[#6B665E] text-center">
-                              {m.revenue > 0 ? `${Math.round(m.revenue / 1000)}rb` : 'Rp0'}
-                            </span>
-                            <div className="w-full max-w-[44px] bg-[#EFECE4] rounded-t-xl h-28 flex items-end overflow-hidden">
-                              <div
-                                style={{ height: `${heightPct}%` }}
-                                className="w-full bg-[#B83A2D] rounded-t-xl transition-all"
-                              />
-                            </div>
-                            <span className="text-[11px] font-bold text-[#1C1B19]">{m.label}</span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="p-5 rounded-2xl bg-white border border-[#E5DEC9] space-y-4">
-                    <div>
-                      <h2 className="text-sm font-bold">Komposisi Omzet per Paket</h2>
-                      <p className="text-xs text-[#6B665E]">Distribusi paket berbayar & promo</p>
-                    </div>
-
-                    {metrics.tierBreakdown.length === 0 ? (
-                      <p className="text-xs text-[#6B665E] py-6">
-                        Belum ada transaksi lunas yang tercatat.
-                      </p>
-                    ) : (
-                      <div className="space-y-3">
-                        {metrics.tierBreakdown.map((t) => {
-                          const share =
-                            metrics.totalRevenue > 0
-                              ? Math.round((t.revenue / metrics.totalRevenue) * 100)
-                              : 0;
-                          return (
-                            <div key={t.tier} className="space-y-1">
-                              <div className="flex justify-between text-xs font-semibold">
-                                <span className="uppercase">{t.tier} ({t.count}x)</span>
-                                <span>{formatRupiah(t.revenue)}</span>
-                              </div>
-                              <div className="w-full h-2 rounded-full bg-[#EFECE4] overflow-hidden">
-                                <div
-                                  style={{ width: `${Math.max(6, share)}%` }}
-                                  className="h-full bg-[#1C1B19] rounded-full"
-                                />
-                              </div>
-                            </div>
-                          );
-                        })}
+                        <div className="opacity-0 group-hover:opacity-100 transition pointer-events-none absolute -top-2 bg-[#1C1B19] text-[#F7F4EF] font-mono text-[9px] px-2 py-1 rounded-lg whitespace-nowrap z-10 shadow-md">
+                          Rp {d.revenue.toLocaleString('id-ID')} ({d.count}x)
+                        </div>
+                        <div
+                          style={{ height: `${heightPct}%` }}
+                          className={`w-full rounded-t-xl transition-all duration-500 ${
+                            d.revenue > 0
+                              ? 'bg-[#AD5D4E] group-hover:bg-[#964D3F]'
+                              : 'bg-[#EDE6DC]'
+                          }`}
+                        />
                       </div>
-                    )}
-                  </div>
+                    );
+                  })}
+                </div>
+                <div className="flex justify-between font-mono text-[9px] text-[#78716C]">
+                  {stats.days.map((d, idx) => (
+                    <span key={d.dateKey} className={idx % 2 === 1 ? 'hidden sm:inline' : ''}>
+                      {d.label}
+                    </span>
+                  ))}
                 </div>
               </div>
-            )}
 
-            {/* ================= TAB 2: FINANCES ================= */}
-            {activeTab === 'finances' && (
-              <div className="space-y-5">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              {/* Acara yang Akan Datang (Upcoming Events) */}
+              <div className="rounded-3xl bg-white/85 border border-[#E6DDD2] p-6 space-y-4">
+                <div className="flex items-center justify-between">
                   <div>
-                    <h2 className="text-lg sm:text-xl font-bold">
-                      Analitik Keuangan & Pemasukan Klien
+                    <span className="font-mono text-[10px] uppercase tracking-widest text-[#AD5D4E] font-bold">
+                      JADWAL TERDEKAT
+                    </span>
+                    <h2 className="font-serif text-2xl text-[#1C1B19]">
+                      Acara Akan Datang
                     </h2>
-                    <p className="text-xs text-[#6B665E]">
-                      Pantau seluruh transaksi QRIS Midtrans, transfer manual, promo/komplimen, dan ekspor laporan.
-                    </p>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowManualTxModal(true)}
-                      className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-[#B83A2D] text-white hover:bg-[#9E3125] cursor-pointer"
-                    >
-                      + Input Manual / Komplimen
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleExportFinanceCSV}
-                      className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-[#1C1B19] text-white hover:opacity-90 cursor-pointer"
-                    >
-                      Ekspor CSV Excel
-                    </button>
-                  </div>
-                </div>
-
-                {/* Filter Periode */}
-                <div className="p-4 rounded-2xl bg-white border border-[#E5DEC9] flex flex-wrap items-center gap-3">
-                  <select
-                    value={financeMonth}
-                    onChange={(e) => setFinanceMonth(e.target.value)}
-                    className="px-3 py-2 rounded-xl border border-[#DCD4C0] text-xs font-semibold bg-[#F7F4EF]"
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('events');
+                      setEventViewMode('calendar');
+                    }}
+                    className="font-mono text-[11px] font-bold text-[#AD5D4E] hover:underline cursor-pointer"
                   >
-                    <option value="all">Semua Bulan</option>
-                    {MONTH_NAMES.map((m, idx) => (
-                      <option key={m} value={String(idx)}>
-                        {m}
-                      </option>
-                    ))}
-                  </select>
-
-                  <select
-                    value={financeYear}
-                    onChange={(e) => setFinanceYear(e.target.value)}
-                    className="px-3 py-2 rounded-xl border border-[#DCD4C0] text-xs font-semibold bg-[#F7F4EF]"
-                  >
-                    <option value="all">Semua Tahun</option>
-                    {['2025', '2026', '2027', '2028', '2029'].map((y) => (
-                      <option key={y} value={y}>
-                        {y}
-                      </option>
-                    ))}
-                  </select>
-
-                  <select
-                    value={financeStatusFilter}
-                    onChange={(e) => setFinanceStatusFilter(e.target.value)}
-                    className="px-3 py-2 rounded-xl border border-[#DCD4C0] text-xs font-semibold bg-[#F7F4EF]"
-                  >
-                    <option value="all">Semua Status</option>
-                    <option value="paid">Lunas (Paid)</option>
-                    <option value="pending">Menunggu (Pending)</option>
-                    <option value="failed">Gagal / Batal</option>
-                  </select>
-
-                  <div className="ml-auto flex flex-wrap items-center gap-4 text-xs">
-                    <span>
-                      Pemasukan Terfilter:{' '}
-                      <strong className="text-emerald-700">
-                        {formatRupiah(filteredFinanceSummary.paid)}
-                      </strong>
-                    </span>
-                    <span>
-                      Pending:{' '}
-                      <strong className="text-amber-700">
-                        {formatRupiah(filteredFinanceSummary.pending)}
-                      </strong>
-                    </span>
-                    <span>
-                      Komplimen: <strong>{filteredFinanceSummary.compCount}x</strong>
-                    </span>
-                  </div>
+                    Kalender →
+                  </button>
                 </div>
 
-                {/* Tabel Transaksi */}
-                <div className="rounded-2xl bg-white border border-[#E5DEC9] overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="border-b border-[#E5DEC9] bg-[#FAF7F2] text-[#6B665E]">
-                        <th className="py-3 px-4 font-bold">Order ID & Waktu</th>
-                        <th className="py-3 px-4 font-bold">Acara & Klien</th>
-                        <th className="py-3 px-4 font-bold">Paket</th>
-                        <th className="py-3 px-4 font-bold">Nominal</th>
-                        <th className="py-3 px-4 font-bold">Metode</th>
-                        <th className="py-3 px-4 font-bold">Status</th>
-                        <th className="py-3 px-4 font-bold text-right">Aksi Owner</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#EFECE4]">
-                      {filteredPayments.length === 0 ? (
-                        <tr>
-                          <td colSpan={7} className="py-8 text-center text-[#6B665E]">
-                            Tidak ada transaksi pada filter periode ini.
-                          </td>
-                        </tr>
-                      ) : (
-                        filteredPayments.map((p) => (
-                          <tr key={p.id} className="hover:bg-[#FAF7F2]">
-                            <td className="py-3 px-4">
-                              <div className="font-bold text-[#1C1B19]">{p.orderId}</div>
-                              <div className="text-[11px] text-[#6B665E]">
-                                {formatDateTimeID(p.paidAt || p.createdAt)}
-                              </div>
-                            </td>
-                            <td className="py-3 px-4">
-                              <div className="font-semibold">{p.eventTitle}</div>
-                              <div className="text-[11px] text-[#6B665E]">{p.ownerEmail}</div>
-                            </td>
-                            <td className="py-3 px-4 uppercase font-semibold">{p.packageTier}</td>
-                            <td className="py-3 px-4 font-bold">
-                              {p.amount === 0 ? 'Rp 0 (Komplimen)' : formatRupiah(p.amount)}
-                            </td>
-                            <td className="py-3 px-4 text-[#6B665E]">{p.paymentMethod}</td>
-                            <td className="py-3 px-4">
-                              <span
-                                className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
-                                  p.status === 'paid'
-                                    ? 'bg-emerald-100 text-emerald-800'
-                                    : p.status === 'pending'
-                                    ? 'bg-amber-100 text-amber-800'
-                                    : 'bg-red-100 text-red-800'
-                                }`}
-                              >
-                                {p.status === 'paid'
-                                  ? 'LUNAS'
-                                  : p.status === 'pending'
-                                  ? 'PENDING'
-                                  : 'GAGAL'}
-                              </span>
-                            </td>
-                            <td className="py-3 px-4 text-right space-x-1.5">
-                              {p.status === 'pending' && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      void handleOverridePaymentStatus(p, 'settlement')
-                                    }
-                                    className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 cursor-pointer"
-                                  >
-                                    Tandai Lunas
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleOverridePaymentStatus(p, 'failed')}
-                                    className="px-2.5 py-1 rounded-lg border border-red-200 text-red-700 font-semibold hover:bg-red-50 cursor-pointer"
-                                  >
-                                    Batalkan
-                                  </button>
-                                </>
-                              )}
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
-            {/* ================= TAB 3: EVENTS (OWNER SUPERPOWERS) ================= */}
-            {activeTab === 'events' && (
-              <div className="space-y-5">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <h2 className="text-lg sm:text-xl font-bold">
-                      Manajemen Ruang Acara Klien (Owner Superpowers)
-                    </h2>
-                    <p className="text-xs text-[#6B665E]">
-                      Ubah paket, tambah kapasitas pax, buka/kunci Kuma Vault, atau masuk langsung ke galeri klien.
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      type="text"
-                      value={eventSearch}
-                      onChange={(e) => setEventSearch(e.target.value)}
-                      placeholder="Cari judul acara, slug, email..."
-                      className="px-3.5 py-2 rounded-xl border border-[#DCD4C0] bg-white text-xs w-60"
-                    />
-                    <select
-                      value={eventTierFilter}
-                      onChange={(e) => setEventTierFilter(e.target.value)}
-                      className="px-3 py-2 rounded-xl border border-[#DCD4C0] bg-white text-xs font-semibold"
-                    >
-                      <option value="all">Semua Paket</option>
-                      <option value="paid">Berbayar (Paid)</option>
-                      <option value="trial">Trial Gratis</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="rounded-2xl bg-white border border-[#E5DEC9] overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="border-b border-[#E5DEC9] bg-[#FAF7F2] text-[#6B665E]">
-                        <th className="py-3 px-4 font-bold">Acara & Slug</th>
-                        <th className="py-3 px-4 font-bold">Pemilik (Host)</th>
-                        <th className="py-3 px-4 font-bold">Paket & Kuota</th>
-                        <th className="py-3 px-4 font-bold">Foto & Vault</th>
-                        <th className="py-3 px-4 font-bold">Masa Aktif</th>
-                        <th className="py-3 px-4 font-bold text-right">Kontrol Penuh</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#EFECE4]">
-                      {filteredEvents.map((ev) => {
-                        const isExpired = new Date(ev.expiresAt) < new Date();
-                        return (
-                          <tr key={ev.id} className="hover:bg-[#FAF7F2]">
-                            <td className="py-3 px-4">
-                              <div className="font-bold text-sm text-[#1C1B19]">{ev.title}</div>
-                              <div className="text-[11px] text-[#6B665E]">
-                                /e/{ev.slug} • Tanggal: {formatDateID(ev.eventDate)}
-                              </div>
-                            </td>
-                            <td className="py-3 px-4">
-                              <div className="font-semibold">{ev.ownerName}</div>
-                              <div className="text-[11px] text-[#6B665E]">{ev.ownerEmail}</div>
-                            </td>
-                            <td className="py-3 px-4">
-                              <span
-                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                                  ev.isPaid
-                                    ? 'bg-emerald-100 text-emerald-800'
-                                    : 'bg-amber-100 text-amber-800'
-                                }`}
-                              >
-                                {ev.packageTier}
-                              </span>
-                              <div className="text-[11px] text-[#6B665E] mt-1">
-                                Tamu: <strong>{ev.activeGuests}</strong>/{ev.maxGuests} pax •{' '}
-                                {ev.shotsPerGuest} ekspose
-                              </div>
-                            </td>
-                            <td className="py-3 px-4">
-                              <div className="font-bold">{ev.totalPhotos} foto</div>
-                              <div className="text-[11px] text-[#6B665E]">
-                                Vault: <strong className="uppercase">{ev.revealMode}</strong>
-                              </div>
-                            </td>
-                            <td className="py-3 px-4">
-                              <span
-                                className={`font-semibold ${
-                                  isExpired ? 'text-red-600' : 'text-[#1C1B19]'
-                                }`}
-                              >
-                                {formatDateID(ev.expiresAt)}
-                              </span>
-                            </td>
-                            <td className="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
-                              <Link
-                                href={`/dashboard/${ev.slug}`}
-                                target="_blank"
-                                className="inline-block px-2.5 py-1.5 rounded-lg border border-[#DCD4C0] bg-white font-semibold hover:bg-[#EFECE4]"
-                              >
-                                Buka Vault
-                              </Link>
-                              <Link
-                                href={`/e/${ev.slug}`}
-                                target="_blank"
-                                className="inline-block px-2.5 py-1.5 rounded-lg border border-[#DCD4C0] bg-white font-semibold hover:bg-[#EFECE4]"
-                              >
-                                Kamera
-                              </Link>
-                              <button
-                                type="button"
-                                onClick={() => openEditEventModal(ev)}
-                                className="px-2.5 py-1.5 rounded-lg bg-[#1C1B19] text-white font-semibold hover:opacity-90 cursor-pointer"
-                              >
-                                Edit Paket
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleDeleteEvent(ev)}
-                                className="px-2.5 py-1.5 rounded-lg bg-red-50 text-red-700 border border-red-200 font-semibold hover:bg-red-100 cursor-pointer"
-                              >
-                                Hapus
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
-            {/* ================= TAB 4: ANALYTICS ================= */}
-            {activeTab === 'analytics' && (
-              <div className="space-y-5">
-                <h2 className="text-lg sm:text-xl font-bold">Analitik Operasional & Pertumbuhan</h2>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <div className="p-5 rounded-2xl bg-white border border-[#E5DEC9]">
-                    <p className="text-xs text-[#6B665E]">Rata-rata Foto per Acara</p>
-                    <p className="text-2xl font-extrabold mt-1">
-                      {events.length > 0
-                        ? Math.round(metrics.totalPhotos / events.length)
-                        : 0}{' '}
-                      foto
-                    </p>
-                  </div>
-                  <div className="p-5 rounded-2xl bg-white border border-[#E5DEC9]">
-                    <p className="text-xs text-[#6B665E]">Rata-rata Tamu Hadir per Acara</p>
-                    <p className="text-2xl font-extrabold mt-1">
-                      {events.length > 0
-                        ? Math.round(metrics.totalGuests / events.length)
-                        : 0}{' '}
-                      tamu
-                    </p>
-                  </div>
-                  <div className="p-5 rounded-2xl bg-white border border-[#E5DEC9]">
-                    <p className="text-xs text-[#6B665E]">Total Akun Host Terdaftar</p>
-                    <p className="text-2xl font-extrabold mt-1">{clients.length} akun</p>
-                  </div>
-                </div>
-
-                <div className="p-5 rounded-2xl bg-white border border-[#E5DEC9]">
-                  <h3 className="text-sm font-bold mb-3">
-                    Utilisasi Kuota Tamu per Acara Aktif
-                  </h3>
+                {stats.upcomingEvents.length === 0 ? (
+                  <p className="text-xs text-[#78716C] py-8 text-center">
+                    Belum ada jadwal acara mendatang yang tercatat tanggalnya.
+                  </p>
+                ) : (
                   <div className="space-y-3">
-                    {events.slice(0, 12).map((ev) => {
-                      const pct = Math.min(
-                        100,
-                        Math.round((ev.activeGuests / Math.max(1, ev.maxGuests)) * 100)
+                    {stats.upcomingEvents.map((ev) => {
+                      const diffDays = Math.ceil(
+                        (new Date(ev.eventDate || '').getTime() - Date.now()) /
+                          (1000 * 60 * 60 * 24)
                       );
                       return (
-                        <div key={ev.id} className="space-y-1">
-                          <div className="flex justify-between text-xs">
-                            <span className="font-semibold">
-                              {ev.title} <span className="text-[#6B665E]">(/{ev.slug})</span>
-                            </span>
-                            <span>
-                              {ev.activeGuests}/{ev.maxGuests} pax ({pct}%) • {ev.totalPhotos} foto
-                            </span>
+                        <div
+                          key={ev.id}
+                          className="p-3.5 rounded-2xl bg-[#FAF7F2] border border-[#E6DDD2] flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-bold text-xs sm:text-sm truncate">{ev.title}</p>
+                            <p className="font-mono text-[10px] text-[#78716C]">
+                              {ev.eventDate
+                                ? new Date(ev.eventDate).toLocaleDateString('id-ID', {
+                                    day: 'numeric',
+                                    month: 'short',
+                                    year: 'numeric',
+                                  })
+                                : '-'}{' '}
+                              · {ev.maxGuests >= 999999 ? 'Unlimited' : `${ev.maxGuests} Tamu`}
+                            </p>
                           </div>
-                          <div className="w-full h-2 rounded-full bg-[#EFECE4] overflow-hidden">
-                            <div
-                              style={{ width: `${Math.max(4, pct)}%` }}
-                              className="h-full bg-[#B83A2D] rounded-full"
-                            />
-                          </div>
+                          <span className="px-2.5 py-1 rounded-full bg-[#AD5D4E]/15 text-[#AD5D4E] font-mono text-[10px] font-bold shrink-0">
+                            {diffDays <= 0 ? 'Hari Ini' : `H-${diffDays}`}
+                          </span>
                         </div>
                       );
                     })}
                   </div>
-                </div>
+                )}
               </div>
-            )}
+            </div>
+          </div>
+        )}
 
-            {/* ================= TAB 5: CALENDAR ================= */}
-            {activeTab === 'calendar' && (
-              <div className="space-y-4">
-                <h2 className="text-lg sm:text-xl font-bold">Jadwal Acara Klien Mendatang</h2>
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {[...events]
-                    .filter((e) => Boolean(e.eventDate))
-                    .sort((a, b) =>
-                      String(a.eventDate).localeCompare(String(b.eventDate))
-                    )
-                    .map((ev) => (
-                      <div
-                        key={ev.id}
-                        className="p-4 rounded-2xl bg-white border border-[#E5DEC9] flex flex-col justify-between gap-3"
-                      >
-                        <div>
-                          <span className="text-xs font-bold text-[#B83A2D]">
-                            {formatDateID(ev.eventDate)}
-                          </span>
-                          <h3 className="text-base font-bold mt-1">{ev.title}</h3>
-                          <p className="text-xs text-[#6B665E] mt-0.5">
-                            Host: {ev.ownerEmail} • Paket {ev.packageTier.toUpperCase()}
-                          </p>
-                        </div>
-                        <div className="flex items-center justify-between pt-2 border-t border-[#EFECE4] text-xs">
-                          <span>
-                            {ev.activeGuests}/{ev.maxGuests} pax
-                          </span>
-                          <Link
-                            href={`/dashboard/${ev.slug}`}
-                            target="_blank"
-                            className="font-semibold text-[#1C1B19] hover:underline"
-                          >
-                            Buka Vault →
-                          </Link>
-                        </div>
-                      </div>
-                    ))}
-                </div>
+        {/* ================= TAB 2: ACARA (MODE DAFTAR & MODE KALENDER) ================= */}
+        {activeTab === 'events' && (
+          <div className="space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h2 className="font-serif text-3xl text-[#1C1B19]">Manajemen Acara Klien</h2>
+                <p className="text-xs text-[#57534E]">
+                  Pantau seluruh ruang acara dalam mode daftar tabel maupun kalender bulanan.
+                </p>
               </div>
-            )}
 
-            {/* ================= TAB 6: CLIENTS ================= */}
-            {activeTab === 'clients' && (
-              <div className="space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <h2 className="text-lg sm:text-xl font-bold">
-                    Database Akun Klien & Hak Akses
-                  </h2>
+              <div className="flex flex-wrap items-center gap-2.5">
+                {eventViewMode === 'list' && (
                   <input
-                    type="text"
-                    value={clientSearch}
-                    onChange={(e) => setClientSearch(e.target.value)}
-                    placeholder="Cari nama atau email klien..."
-                    className="px-3.5 py-2 rounded-xl border border-[#DCD4C0] bg-white text-xs w-64"
+                    type="search"
+                    value={eventSearch}
+                    onChange={(e) => setEventSearch(e.target.value)}
+                    placeholder="Cari nama acara / email..."
+                    className="px-4 py-2 rounded-full bg-white border border-[#E6DDD2] text-xs outline-none focus:border-[#AD5D4E]"
                   />
-                </div>
+                )}
 
-                <div className="rounded-2xl bg-white border border-[#E5DEC9] overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="border-b border-[#E5DEC9] bg-[#FAF7F2] text-[#6B665E]">
-                        <th className="py-3 px-4 font-bold">Nama & Email</th>
-                        <th className="py-3 px-4 font-bold">Verifikasi</th>
-                        <th className="py-3 px-4 font-bold">2FA</th>
-                        <th className="py-3 px-4 font-bold">Role</th>
-                        <th className="py-3 px-4 font-bold">Terdaftar</th>
-                        <th className="py-3 px-4 font-bold text-right">Aksi</th>
+                {/* Switcher Mode Daftar vs Mode Kalender */}
+                <div className="inline-flex rounded-full bg-white border border-[#E6DDD2] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setEventViewMode('list')}
+                    className={`px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
+                      eventViewMode === 'list'
+                        ? 'bg-[#1C1B19] text-[#F7F4EF]'
+                        : 'text-[#57534E]'
+                    }`}
+                  >
+                    ☰ Mode Daftar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEventViewMode('calendar')}
+                    className={`px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
+                      eventViewMode === 'calendar'
+                        ? 'bg-[#1C1B19] text-[#F7F4EF]'
+                        : 'text-[#57534E]'
+                    }`}
+                  >
+                    📅 Mode Kalender
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {eventViewMode === 'list' ? (
+              <div className="rounded-3xl bg-white/85 border border-[#E6DDD2] overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-[#FAF7F2] border-b border-[#E6DDD2] font-mono text-[10px] uppercase text-[#78716C]">
+                      <tr>
+                        <th className="p-4">Acara &amp; Slug</th>
+                        <th className="p-4">Host &amp; Kontak</th>
+                        <th className="p-4">Tanggal Acara</th>
+                        <th className="p-4">Paket &amp; Foto</th>
+                        <th className="p-4 text-right">Aksi Owner</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#EFECE4]">
-                      {filteredClients.map((c) => (
-                        <tr key={c.id} className="hover:bg-[#FAF7F2]">
-                          <td className="py-3 px-4">
-                            <div className="font-bold">{c.name}</div>
-                            <div className="text-[11px] text-[#6B665E]">{c.email}</div>
+                    <tbody className="divide-y divide-[#EDE6DC]">
+                      {filteredEvents.map((ev) => (
+                        <tr key={ev.id} className="hover:bg-[#FAF7F2]/60">
+                          <td className="p-4">
+                            <p className="font-bold text-sm text-[#1C1B19]">{ev.title}</p>
+                            <Link
+                              href={`/e/${ev.slug}`}
+                              target="_blank"
+                              className="font-mono text-[11px] text-[#AD5D4E] hover:underline"
+                            >
+                              /e/{ev.slug} ↗
+                            </Link>
                           </td>
-                          <td className="py-3 px-4">
-                            {c.emailVerified ? (
-                              <span className="text-emerald-700 font-semibold">Terverifikasi</span>
-                            ) : (
-                              <span className="text-amber-700 font-semibold">Belum</span>
+                          <td className="p-4">
+                            <p className="font-semibold">{ev.ownerName}</p>
+                            <p className="font-mono text-[11px] text-[#57534E]">{ev.ownerEmail}</p>
+                            {ev.ownerPhone && (
+                              <p className="font-mono text-[10px] text-emerald-700">
+                                WA: {ev.ownerPhone}
+                              </p>
                             )}
                           </td>
-                          <td className="py-3 px-4">
-                            {c.twoFactorEnabled ? 'Aktif' : 'Nonaktif'}
+                          <td className="p-4 font-mono text-[11px]">
+                            {ev.eventDate
+                              ? new Date(ev.eventDate).toLocaleDateString('id-ID', {
+                                  day: '2-digit',
+                                  month: 'short',
+                                  year: 'numeric',
+                                })
+                              : 'Belum diatur'}
                           </td>
-                          <td className="py-3 px-4 uppercase font-bold">{c.role}</td>
-                          <td className="py-3 px-4 text-[#6B665E]">
-                            {formatDateID(c.createdAt)}
+                          <td className="p-4">
+                            <span
+                              className={`inline-block font-mono text-[10px] font-bold px-2.5 py-0.5 rounded-full ${
+                                ev.isPaid
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              {ev.packageTier} ({ev.activeGuests}/
+                              {ev.maxGuests >= 999999 ? '∞' : ev.maxGuests})
+                            </span>
+                            <p className="font-mono text-[10px] text-[#78716C] mt-1">
+                              {ev.totalPhotos} foto · exp{' '}
+                              {new Date(ev.expiresAt).toLocaleDateString('id-ID')}
+                            </p>
                           </td>
-                          <td className="py-3 px-4 text-right">
-                            {c.email.toLowerCase() !== adminUser.email.toLowerCase() && (
+                          <td className="p-4 text-right">
+                            <div className="inline-flex items-center justify-end gap-2">
+                              <Link
+                                href={`/dashboard?event=${ev.slug}&asOwner=1`}
+                                className="px-3.5 py-1.5 rounded-full bg-[#1C1B19] hover:bg-[#33302C] text-[#F7F4EF] font-mono text-[10px] font-bold transition"
+                              >
+                                Buka Event ↗
+                              </Link>
                               <button
                                 type="button"
-                                onClick={() => void handleToggleClientRole(c)}
-                                className="px-2.5 py-1 rounded-lg border border-[#DCD4C0] bg-white font-semibold hover:bg-[#EFECE4] cursor-pointer"
+                                onClick={() => {
+                                  setActionEvent(ev);
+                                  setActTitle(ev.title);
+                                  setActSlug(ev.slug);
+                                  setActMaxGuests(String(ev.maxGuests));
+                                  setActExpiresAt(toLocalDateTimeInput(ev.expiresAt));
+                                }}
+                                className="px-3.5 py-1.5 rounded-full bg-[#AD5D4E] hover:bg-[#964D3F] text-white font-mono text-[10px] font-bold transition cursor-pointer"
                               >
-                                Jadikan {c.role === 'admin' ? 'Host' : 'Admin'}
+                                Action
                               </button>
-                            )}
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -1346,432 +904,809 @@ export function AdminDashboardClient({ adminUser }: Props) {
                   </table>
                 </div>
               </div>
-            )}
-
-            {/* ================= TAB 7: ACTIVITY ================= */}
-            {activeTab === 'activity' && (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                <div className="p-5 rounded-2xl bg-white border border-[#E5DEC9] space-y-3">
-                  <h2 className="text-sm font-bold">Log Audit Aksi Owner</h2>
-                  {activities.length === 0 ? (
-                    <p className="text-xs text-[#6B665E]">Belum ada log aktivitas owner.</p>
-                  ) : (
-                    activities.map((a) => (
-                      <div key={a.id} className="py-2 border-b border-[#EFECE4] text-xs">
-                        <div className="font-semibold">{a.action}</div>
-                        <div className="text-[11px] text-[#6B665E]">
-                          {a.actorEmail} • {formatDateTimeID(a.createdAt)}
-                        </div>
-                      </div>
-                    ))
-                  )}
+            ) : (
+              /* MODE KALENDER BULANAN */
+              <div className="rounded-3xl bg-white/85 border border-[#E6DDD2] p-5 sm:p-6 space-y-5">
+                <div className="flex items-center justify-between">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCalendarMonth(
+                        new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() - 1, 1)
+                      )
+                    }
+                    className="px-4 py-2 rounded-full bg-[#FAF7F2] border border-[#E6DDD2] text-xs font-bold cursor-pointer"
+                  >
+                    ← Bulan Lalu
+                  </button>
+                  <h3 className="font-serif text-xl sm:text-2xl font-bold">
+                    {calendarMonth.toLocaleDateString('id-ID', {
+                      month: 'long',
+                      year: 'numeric',
+                    })}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCalendarMonth(
+                        new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 1)
+                      )
+                    }
+                    className="px-4 py-2 rounded-full bg-[#FAF7F2] border border-[#E6DDD2] text-xs font-bold cursor-pointer"
+                  >
+                    Bulan Depan →
+                  </button>
                 </div>
 
-                <div className="p-5 rounded-2xl bg-white border border-[#E5DEC9] space-y-3">
-                  <h2 className="text-sm font-bold">System Logs (Webhook & Cron)</h2>
-                  {systemLogs.length === 0 ? (
-                    <p className="text-xs text-[#6B665E]">Belum ada catatan system log.</p>
-                  ) : (
-                    systemLogs.slice(0, 25).map((l) => (
-                      <div key={l.id} className="py-2 border-b border-[#EFECE4] text-xs">
-                        <div className="flex items-center gap-2">
-                          <span className="uppercase text-[10px] font-bold px-2 py-0.5 rounded bg-[#EFECE4]">
-                            {l.source}
+                <div className="grid grid-cols-7 gap-2 text-center font-mono text-[10px] font-bold text-[#78716C]">
+                  {['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'].map((dayName) => (
+                    <div key={dayName} className="py-1">
+                      {dayName}
+                    </div>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-7 gap-2">
+                  {calendarDays.map((cell, idx) => (
+                    <div
+                      key={idx}
+                      className={`min-h-[88px] sm:min-h-[110px] rounded-2xl p-2 border ${
+                        cell.day
+                          ? 'bg-[#FAF7F2]/80 border-[#E6DDD2]'
+                          : 'bg-transparent border-transparent'
+                      }`}
+                    >
+                      {cell.day && (
+                        <>
+                          <span className="font-mono text-xs font-bold text-[#57534E]">
+                            {cell.day}
                           </span>
-                          <span className="text-[11px] text-[#6B665E]">
-                            {formatDateTimeID(l.createdAt)}
-                          </span>
-                        </div>
-                        <p className="mt-1 text-[#1C1B19]">{l.message}</p>
-                      </div>
-                    ))
-                  )}
+                          <div className="mt-1 space-y-1">
+                            {cell.items.map((ev) => (
+                              <Link
+                                key={ev.id}
+                                href={`/e/${ev.slug}`}
+                                target="_blank"
+                                className={`block px-2 py-1 rounded-lg text-[10px] font-bold truncate ${
+                                  ev.isPaid
+                                    ? 'bg-[#AD5D4E] text-white'
+                                    : 'bg-[#1C1B19]/10 text-[#1C1B19]'
+                                }`}
+                                title={`${ev.title} (${ev.ownerEmail})`}
+                              >
+                                {ev.title}
+                              </Link>
+                            ))}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
+          </div>
+        )}
 
-            {/* ================= TAB 8: SECURITY & 2FA ================= */}
-            {activeTab === 'security' && (
-              <div className="max-w-xl p-6 rounded-2xl bg-white border border-[#E5DEC9] space-y-4">
-                <h2 className="text-lg font-bold">Keamanan Akun Founder HQ (2FA TOTP)</h2>
-                <p className="text-xs text-[#6B665E]">
-                  Status 2FA saat ini:{' '}
-                  <strong className={is2FAEnabled ? 'text-emerald-700' : 'text-amber-700'}>
-                    {is2FAEnabled ? 'AKTIF (Terlindungi)' : 'BELUM AKTIF'}
-                  </strong>
-                </p>
-
-                {securityMsg && (
-                  <div className="p-3 rounded-xl bg-[#FAF7F2] border border-[#E5DEC9] text-xs font-medium">
-                    {securityMsg}
-                  </div>
-                )}
-
-                {!is2FAEnabled && !totpUri && (
-                  <form onSubmit={handleEnable2FA} className="space-y-3">
+            {/* MODAL ACTION EVENT LENGKAP */}
+            {actionEvent && (
+              <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+                <form
+                  onSubmit={handleSaveEventAction}
+                  className="w-full max-w-lg rounded-3xl bg-[#F7F4EF] border border-[#E6DDD2] p-6 sm:p-7 space-y-5 shadow-2xl"
+                >
+                  <div className="flex items-start justify-between gap-3">
                     <div>
-                      <label className="block text-xs font-semibold mb-1">
-                        Masukkan Kata Sandi Akun Owner
-                      </label>
-                      <input
-                        type="password"
-                        required
-                        value={passwordFor2FA}
-                        onChange={(e) => setPasswordFor2FA(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#DCD4C0] text-xs"
-                        placeholder="Kata sandi akun kuma."
-                      />
+                      <span className="font-mono text-[10px] uppercase tracking-widest text-[#AD5D4E] font-bold">
+                        PENGATURAN ACARA OWNER
+                      </span>
+                      <h3 className="font-serif text-2xl font-bold text-[#1C1B19]">
+                        Kelola Detail &amp; Kuota Acara
+                      </h3>
                     </div>
                     <button
-                      type="submit"
-                      disabled={loading2FA}
-                      className="px-4 py-2.5 rounded-xl bg-[#1C1B19] text-white text-xs font-semibold cursor-pointer"
+                      type="button"
+                      onClick={() => setActionEvent(null)}
+                      className="w-8 h-8 rounded-full bg-white border border-[#E6DDD2] text-xs font-bold cursor-pointer"
                     >
-                      {loading2FA ? 'Memproses...' : 'Aktifkan 2FA Authenticator'}
+                      ✕
                     </button>
-                  </form>
-                )}
+                  </div>
 
-                {totpUri && (
-                  <form onSubmit={handleConfirm2FASetup} className="space-y-3">
-                    <p className="text-xs text-[#6B665E]">
-                      Salin URI berikut ke aplikasi Google Authenticator / Authy, lalu masukkan kode 6 digitnya:
-                    </p>
-                    <input
-                      type="text"
-                      readOnly
-                      value={totpUri}
-                      className="w-full px-3 py-2 rounded-xl bg-[#F7F4EF] border border-[#DCD4C0] text-[11px] font-mono"
-                    />
-                    {backupCodes.length > 0 && (
-                      <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs">
-                        <p className="font-bold mb-1">Simpan Backup Codes Ini:</p>
-                        <p className="font-mono text-[11px]">{backupCodes.join(' • ')}</p>
+                  <div className="space-y-4 text-xs">
+                    {/* 1. Nama Acara */}
+                    <div>
+                      <label className="font-mono text-[10px] uppercase font-bold text-[#78716C]">
+                        Nama Acara
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={actTitle}
+                        onChange={(e) => setActTitle(e.target.value)}
+                        className="mt-1 w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#E6DDD2] font-semibold"
+                      />
+                    </div>
+
+                    {/* 2. Link / Slug Acara */}
+                    <div>
+                      <label className="font-mono text-[10px] uppercase font-bold text-[#78716C]">
+                        Link Acara (Slug)
+                      </label>
+                      <div className="mt-1 flex items-center rounded-xl bg-white border border-[#E6DDD2] overflow-hidden">
+                        <span className="px-3 py-2.5 bg-[#FAF7F2] border-r border-[#E6DDD2] font-mono text-[11px] text-[#78716C]">
+                          kuma.id/e/
+                        </span>
+                        <input
+                          type="text"
+                          required
+                          value={actSlug}
+                          onChange={(e) =>
+                            setActSlug(
+                              e.target.value.toLowerCase().replace(/[^a-z0-9-]+/g, '-')
+                            )
+                          }
+                          className="flex-1 px-3 py-2.5 font-mono text-xs outline-none"
+                        />
                       </div>
-                    )}
+                    </div>
+
+                    {/* 3. Jumlah Tamu */}
+                    <div>
+                      <label className="font-mono text-[10px] uppercase font-bold text-[#78716C]">
+                        Jumlah Maksimal Tamu
+                      </label>
+                      <div className="mt-1.5 flex flex-wrap gap-1.5 mb-2">
+                        {[
+                          { label: '5 (Trial)', val: '5' },
+                          { label: '10 Tamu', val: '10' },
+                          { label: '25 Tamu', val: '25' },
+                          { label: '50 Tamu', val: '50' },
+                          { label: '100 Tamu', val: '100' },
+                          { label: '200 Tamu', val: '200' },
+                          { label: 'Unlimited', val: '999999' },
+                        ].map((preset) => (
+                          <button
+                            key={preset.val}
+                            type="button"
+                            onClick={() => setActMaxGuests(preset.val)}
+                            className={`px-2.5 py-1 rounded-full font-mono text-[10px] font-bold border transition cursor-pointer ${
+                              actMaxGuests === preset.val
+                                ? 'bg-[#1C1B19] text-[#F7F4EF] border-[#1C1B19]'
+                                : 'bg-white text-[#57534E] border-[#E6DDD2]'
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        type="number"
+                        required
+                        min={1}
+                        value={actMaxGuests}
+                        onChange={(e) => setActMaxGuests(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#E6DDD2] font-mono"
+                      />
+                    </div>
+
+                    {/* 4. Durasi & Tanggal Berakhir Galeri Kuma */}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="font-mono text-[10px] uppercase font-bold text-[#78716C]">
+                          Batas Aktif Galeri Kuma
+                        </label>
+                        <span className="font-mono text-[10px] text-[#AD5D4E] font-semibold">
+                          {actionEvent.eventDate
+                            ? `Hari-H: ${new Date(actionEvent.eventDate).toLocaleDateString('id-ID')}`
+                            : 'Hari-H: Hari Ini'}
+                        </span>
+                      </div>
+
+                      {/* Preset 1 Bulan / 3 Bulan dari Hari-H */}
+                      <div className="grid grid-cols-2 gap-2">
+                        {[
+                          { months: 1, label: 'Paket 1 Bulan dari Hari-H' },
+                          { months: 3, label: 'Paket 3 Bulan dari Hari-H' },
+                        ].map((preset) => {
+                          const baseDate = actionEvent.eventDate
+                            ? new Date(actionEvent.eventDate)
+                            : new Date();
+                          const targetDate = new Date(baseDate);
+                          targetDate.setMonth(targetDate.getMonth() + preset.months);
+                          targetDate.setHours(23, 59, 0, 0);
+                          const targetStr = toLocalDateTimeInput(targetDate.toISOString());
+                          const isSelected = actExpiresAt.slice(0, 10) === targetStr.slice(0, 10);
+
+                          return (
+                            <button
+                              key={preset.months}
+                              type="button"
+                              onClick={() => setActExpiresAt(targetStr)}
+                              className={`py-2 px-3 rounded-xl font-mono text-[10px] font-bold border transition cursor-pointer ${
+                                isSelected
+                                  ? 'bg-[#AD5D4E] text-white border-[#AD5D4E]'
+                                  : 'bg-white text-[#1C1B19] border-[#E6DDD2] hover:border-[#AD5D4E]'
+                              }`}
+                            >
+                              {preset.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Input Tanggal & Jam Langsung (bisa diklik & dimundurkan/dimajukan bebas) */}
+                      <input
+                        type="datetime-local"
+                        required
+                        value={actExpiresAt}
+                        onChange={(e) => setActExpiresAt(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#E6DDD2] focus:border-[#AD5D4E] font-mono text-xs outline-none cursor-pointer"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Footer Modal: Hapus Permanen di kiri, Batal & Simpan di kanan */}
+                  <div className="pt-3 border-t border-[#E6DDD2] flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={async () => {
+                        const target = actionEvent;
+                        setActionEvent(null);
+                        await handleDeleteEvent(target);
+                      }}
+                      className="px-3.5 py-2 rounded-full bg-red-50 text-red-700 hover:bg-red-600 hover:text-white font-mono text-[10px] font-bold transition cursor-pointer"
+                    >
+                      Hapus Acara &amp; R2
+                    </button>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setActionEvent(null)}
+                        className="px-4 py-2 rounded-full border border-[#E6DDD2] text-xs font-bold cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={saving}
+                        className="px-5 py-2 rounded-full bg-[#1C1B19] hover:bg-[#AD5D4E] text-white text-xs font-bold transition cursor-pointer"
+                      >
+                        {saving ? 'Menyimpan...' : 'Simpan Pengaturan'}
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              </div>
+            )}
+
+        {/* ================= TAB 3: USER & KONTAK (EDIT EMAIL / NOMOR HP) ================= */}
+        {activeTab === 'clients' && (
+          <div className="space-y-6">
+            <div>
+              <h2 className="font-serif text-3xl text-[#1C1B19]">
+                Manajemen User, Email &amp; Nomor Telepon
+              </h2>
+              <p className="text-xs text-[#57534E]">
+                Bantu pelanggan mengganti alamat email login atau menambahkan nomor WhatsApp untuk koordinasi hari-H.
+              </p>
+            </div>
+
+            <div className="rounded-3xl bg-white/85 border border-[#E6DDD2] overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#FAF7F2] border-b border-[#E6DDD2] font-mono text-[10px] uppercase text-[#78716C]">
+                    <tr>
+                      <th className="p-4">Nama User</th>
+                      <th className="p-4">Email Login</th>
+                      <th className="p-4">No. HP / WhatsApp</th>
+                      <th className="p-4">Role</th>
+                      <th className="p-4 text-right">Tindakan</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#EDE6DC]">
+                    {clients.map((c) => {
+                      const cleanWa = c.phone.replace(/[^0-9]/g, '').replace(/^0/, '62');
+                      return (
+                        <tr key={c.id} className="hover:bg-[#FAF7F2]/60">
+                          <td className="p-4 font-bold">{c.name}</td>
+                          <td className="p-4 font-mono text-[11px]">{c.email}</td>
+                          <td className="p-4 font-mono text-[11px]">
+                            {c.phone ? (
+                              <a
+                                href={`https://wa.me/${cleanWa}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-emerald-700 font-bold hover:underline"
+                              >
+                                {c.phone} ↗
+                              </a>
+                            ) : (
+                              <span className="text-[#9E978D]">Belum diisi</span>
+                            )}
+                          </td>
+                          <td className="p-4">
+                            <span className="font-mono text-[10px] uppercase px-2.5 py-0.5 rounded-full bg-[#1C1B19]/10 font-bold">
+                              {c.role}
+                            </span>
+                          </td>
+                          <td className="p-4 text-right">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingClient(c);
+                                setEditUserName(c.name);
+                                setEditUserEmail(c.email);
+                                setEditUserPhone(c.phone);
+                                setEditUserRole(c.role);
+                              }}
+                              className="px-3.5 py-1.5 rounded-full bg-[#AD5D4E] text-white text-xs font-bold cursor-pointer"
+                            >
+                              Ubah Email / HP
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Modal Edit User */}
+            {editingClient && (
+              <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+                <form
+                  onSubmit={handleSaveClient}
+                  className="w-full max-w-md rounded-3xl bg-[#F7F4EF] border border-[#E6DDD2] p-6 space-y-4 shadow-2xl"
+                >
+                  <h3 className="font-serif text-2xl font-bold">
+                    Edit Kontak &amp; Akun User
+                  </h3>
+                  <div className="space-y-3 text-xs">
+                    <div>
+                      <label className="font-mono text-[10px] uppercase font-bold text-[#78716C]">
+                        Nama Lengkap
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={editUserName}
+                        onChange={(e) => setEditUserName(e.target.value)}
+                        className="mt-1 w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#E6DDD2]"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-mono text-[10px] uppercase font-bold text-[#78716C]">
+                        Alamat Email (Otomatis sinkron ke Event)
+                      </label>
+                      <input
+                        type="email"
+                        required
+                        value={editUserEmail}
+                        onChange={(e) => setEditUserEmail(e.target.value)}
+                        className="mt-1 w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#E6DDD2]"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-mono text-[10px] uppercase font-bold text-[#78716C]">
+                        Nomor Telepon / WhatsApp
+                      </label>
+                      <input
+                        type="tel"
+                        placeholder="Contoh: 081234567890"
+                        value={editUserPhone}
+                        onChange={(e) => setEditUserPhone(e.target.value)}
+                        className="mt-1 w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#E6DDD2]"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-mono text-[10px] uppercase font-bold text-[#78716C]">
+                        Role Akun
+                      </label>
+                      <select
+                        value={editUserRole}
+                        onChange={(e) => setEditUserRole(e.target.value)}
+                        className="mt-1 w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#E6DDD2]"
+                      >
+                        <option value="host">Host (Pelanggan)</option>
+                        <option value="admin">Admin / Owner</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingClient(null)}
+                      className="px-4 py-2 rounded-full border border-[#E6DDD2] text-xs font-bold cursor-pointer"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="px-5 py-2 rounded-full bg-[#AD5D4E] text-white text-xs font-bold cursor-pointer"
+                    >
+                      {saving ? 'Menyimpan...' : 'Simpan Perubahan'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ================= TAB 4: HARGA PAKET & PROMO BERDURASI WAKTU ================= */}
+        {activeTab === 'pricing_promos' && (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+            {/* Kolom Kiri: Ubah Harga Paket */}
+            <div className="rounded-3xl bg-white/85 border border-[#E6DDD2] p-6 space-y-5">
+              <div>
+                <span className="font-mono text-[10px] uppercase tracking-widest text-[#AD5D4E] font-bold">
+                  KATALOG HARGA KUMA.
+                </span>
+                <h2 className="font-serif text-2xl text-[#1C1B19]">
+                  Atur Harga Paket dari Dashboard
+                </h2>
+              </div>
+
+              <div className="space-y-3">
+                {packages
+                  .filter((p) => p.id !== 'trial_5')
+                  .map((pkg) => {
+                    const draft = priceDrafts[pkg.id] || {
+                      price: String(pkg.price),
+                      originalPrice: '',
+                      discountBadge: '',
+                    };
+                    return (
+                      <div
+                        key={pkg.id}
+                        className="p-4 rounded-2xl bg-[#FAF7F2] border border-[#E6DDD2] space-y-3"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-sm">{pkg.name}</span>
+                          <span className="font-mono text-[10px] text-[#78716C]">
+                            ID: {pkg.id}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2 text-xs">
+                          <div>
+                            <label className="font-mono text-[9px] text-[#78716C] block">
+                              HARGA JUAL (RP)
+                            </label>
+                            <input
+                              type="number"
+                              value={draft.price}
+                              onChange={(e) =>
+                                setPriceDrafts((prev) => ({
+                                  ...prev,
+                                  [pkg.id]: { ...draft, price: e.target.value },
+                                }))
+                              }
+                              className="mt-1 w-full px-2.5 py-2 rounded-xl bg-white border border-[#E6DDD2] font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="font-mono text-[9px] text-[#78716C] block">
+                              HARGA CORET
+                            </label>
+                            <input
+                              type="number"
+                              placeholder="Opsional"
+                              value={draft.originalPrice}
+                              onChange={(e) =>
+                                setPriceDrafts((prev) => ({
+                                  ...prev,
+                                  [pkg.id]: { ...draft, originalPrice: e.target.value },
+                                }))
+                              }
+                              className="mt-1 w-full px-2.5 py-2 rounded-xl bg-white border border-[#E6DDD2] font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="font-mono text-[9px] text-[#78716C] block">
+                              BADGE DISKON
+                            </label>
+                            <input
+                              type="text"
+                              placeholder="Hemat 30%"
+                              value={draft.discountBadge}
+                              onChange={(e) =>
+                                setPriceDrafts((prev) => ({
+                                  ...prev,
+                                  [pkg.id]: { ...draft, discountBadge: e.target.value },
+                                }))
+                              }
+                              className="mt-1 w-full px-2.5 py-2 rounded-xl bg-white border border-[#E6DDD2]"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => handleSavePackagePrice(pkg.id)}
+                            className="px-4 py-1.5 rounded-full bg-[#1C1B19] hover:bg-[#AD5D4E] text-white text-xs font-bold transition cursor-pointer"
+                          >
+                            Simpan Harga
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+
+            {/* Kolom Kanan: Promo Potongan Harga dengan Durasi Waktu */}
+            <div className="space-y-6">
+              <form
+                onSubmit={handleCreatePromo}
+                className="rounded-3xl bg-white/85 border border-[#E6DDD2] p-6 space-y-4"
+              >
+                <div>
+                  <span className="font-mono text-[10px] uppercase tracking-widest text-[#AD5D4E] font-bold">
+                    CAMPAIGN &amp; VOUCHER
+                  </span>
+                  <h2 className="font-serif text-2xl text-[#1C1B19]">
+                    Buat Promo dengan Durasi Waktu
+                  </h2>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div>
+                    <label className="font-mono text-[10px] uppercase font-bold text-[#78716C]">
+                      Kode Promo
+                    </label>
                     <input
                       type="text"
                       required
-                      maxLength={6}
-                      value={verifyCode}
-                      onChange={(e) => setVerifyCode(e.target.value)}
-                      placeholder="Masukkan 6 digit kode OTP"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#DCD4C0] text-xs"
+                      placeholder="NIKAH2026"
+                      value={promoCode}
+                      onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
+                      className="mt-1 w-full px-3.5 py-2.5 rounded-xl bg-[#FAF7F2] border border-[#E6DDD2] font-mono uppercase"
                     />
-                    <button
-                      type="submit"
-                      disabled={loading2FA}
-                      className="px-4 py-2.5 rounded-xl bg-[#B83A2D] text-white text-xs font-semibold cursor-pointer"
+                  </div>
+                  <div>
+                    <label className="font-mono text-[10px] uppercase font-bold text-[#78716C]">
+                      Nama Kampanye
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Promo Akhir Tahun"
+                      value={promoTitle}
+                      onChange={(e) => setPromoTitle(e.target.value)}
+                      className="mt-1 w-full px-3.5 py-2.5 rounded-xl bg-[#FAF7F2] border border-[#E6DDD2]"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-mono text-[10px] uppercase font-bold text-[#78716C]">
+                      Jenis Potongan
+                    </label>
+                    <select
+                      value={promoType}
+                      onChange={(e) => setPromoType(e.target.value as 'percent' | 'fixed')}
+                      className="mt-1 w-full px-3.5 py-2.5 rounded-xl bg-[#FAF7F2] border border-[#E6DDD2]"
                     >
-                      Verifikasi & Kunci 2FA
-                    </button>
-                  </form>
-                )}
-              </div>
-            )}
-          </>
-        )}
-      </main>
-
-      {/* ================= MODAL 1: EDIT EVENT SUPERPOWER ================= */}
-      {editingEvent && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <form
-            onSubmit={handleSaveEventSuperpower}
-            className="w-full max-w-lg rounded-3xl bg-white p-6 space-y-4 max-h-[90vh] overflow-y-auto"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold">Edit Superpower: /{editingEvent.slug}</h3>
-              <button
-                type="button"
-                onClick={() => setEditingEvent(null)}
-                className="text-xs text-[#6B665E] hover:text-[#1C1B19] cursor-pointer"
-              >
-                Tutup ✕
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              <div className="sm:col-span-2">
-                <label className="block font-semibold mb-1">Judul Acara</label>
-                <input
-                  type="text"
-                  required
-                  value={editTitle}
-                  onChange={(e) => setEditTitle(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-[#DCD4C0]"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold mb-1">Tanggal Acara</label>
-                <input
-                  type="date"
-                  value={editDate}
-                  onChange={(e) => setEditDate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-[#DCD4C0]"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold mb-1">Masa Aktif Hingga</label>
-                <input
-                  type="date"
-                  value={editExpiresAt}
-                  onChange={(e) => setEditExpiresAt(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-[#DCD4C0]"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold mb-1">Tier Paket</label>
-                <select
-                  value={editTier}
-                  onChange={(e) => {
-                    const tier = e.target.value;
-                    setEditTier(tier);
-                    const found = KUMA_PACKAGES.find((p) => p.id === tier);
-                    if (found) {
-                      setEditMaxGuests(found.maxGuests);
-                    }
-                  }}
-                  className="w-full px-3 py-2 rounded-xl border border-[#DCD4C0]"
-                >
-                  <option value="trial_5">trial_5 (5 Tamu)</option>
-                  {KUMA_PACKAGES.map((pkg) => (
-                    <option key={pkg.id} value={pkg.id}>
-                      {pkg.name} ({pkg.maxGuests} Tamu)
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block font-semibold mb-1">Batas Kapasitas Tamu (Pax)</label>
-                <input
-                  type="number"
-                  min={1}
-                  required
-                  value={editMaxGuests}
-                  onChange={(e) => setEditMaxGuests(Number(e.target.value))}
-                  className="w-full px-3 py-2 rounded-xl border border-[#DCD4C0]"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold mb-1">Jatah Jepretan / Tamu</label>
-                <input
-                  type="number"
-                  min={1}
-                  required
-                  value={editShots}
-                  onChange={(e) => setEditShots(Number(e.target.value))}
-                  className="w-full px-3 py-2 rounded-xl border border-[#DCD4C0]"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold mb-1">Total Nominal Terbayar (Rp)</label>
-                <input
-                  type="number"
-                  min={0}
-                  value={editPaidAmount}
-                  onChange={(e) => setEditPaidAmount(Number(e.target.value))}
-                  className="w-full px-3 py-2 rounded-xl border border-[#DCD4C0]"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold mb-1">Status Kuma Vault</label>
-                <select
-                  value={editRevealMode}
-                  onChange={(e) => setEditRevealMode(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-[#DCD4C0]"
-                >
-                  <option value="live">Live (Terbuka)</option>
-                  <option value="locked">Locked (Dikunci)</option>
-                  <option value="scheduled">Scheduled (Terjadwal)</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block font-semibold mb-1">Mode Galeri Tamu</label>
-                <select
-                  value={editGalleryMode}
-                  onChange={(e) => setEditGalleryMode(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-[#DCD4C0]"
-                >
-                  <option value="own_only">Foto Sendiri (own_only)</option>
-                  <option value="all_photos">Semua Foto (all_photos)</option>
-                </select>
-              </div>
-
-              <div className="sm:col-span-2 flex items-center gap-2 pt-1">
-                <input
-                  id="editIsPaidCheck"
-                  type="checkbox"
-                  checked={editIsPaid}
-                  onChange={(e) => setEditIsPaid(e.target.checked)}
-                />
-                <label htmlFor="editIsPaidCheck" className="font-semibold">
-                  Tandai sebagai Paket Berbayar / Aktif (is_paid = true)
-                </label>
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-2 pt-3 border-t border-[#EFECE4]">
-              <button
-                type="button"
-                onClick={() => setEditingEvent(null)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold border border-[#DCD4C0] cursor-pointer"
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                disabled={savingEvent}
-                className="px-4 py-2 rounded-xl text-xs font-semibold bg-[#B83A2D] text-white cursor-pointer"
-              >
-                {savingEvent ? 'Menyimpan...' : 'Simpan Perubahan'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* ================= MODAL 2: CATAT TRANSAKSI MANUAL / KOMPLIMEN ================= */}
-      {showManualTxModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <form
-            onSubmit={handleCreateManualTx}
-            className="w-full max-w-md rounded-3xl bg-white p-6 space-y-4"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold">Catat Transaksi Manual / Komplimen</h3>
-              <button
-                type="button"
-                onClick={() => setShowManualTxModal(false)}
-                className="text-xs text-[#6B665E] hover:text-[#1C1B19] cursor-pointer"
-              >
-                Tutup ✕
-              </button>
-            </div>
-
-            <div className="space-y-3 text-xs">
-              <div>
-                <label className="block font-semibold mb-1">Pilih Acara Klien</label>
-                <select
-                  required
-                  value={txEventId}
-                  onChange={(e) => setTxEventId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-[#DCD4C0]"
-                >
-                  {events.map((ev) => (
-                    <option key={ev.id} value={ev.id}>
-                      {ev.title} (/{ev.slug}) — {ev.ownerEmail}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block font-semibold mb-1">Pilih Paket Aktivasi</label>
-                <select
-                  value={txPackageTier}
-                  onChange={(e) => {
-                    const id = e.target.value;
-                    setTxPackageTier(id);
-                    const pkg = KUMA_PACKAGES.find((p) => p.id === id);
-                    if (pkg) {
-                      setTxMaxGuests(pkg.maxGuests);
-                      setTxAmount(pkg.price);
-                    }
-                  }}
-                  className="w-full px-3 py-2 rounded-xl border border-[#DCD4C0]"
-                >
-                  {KUMA_PACKAGES.map((pkg) => (
-                    <option key={pkg.id} value={pkg.id}>
-                      {pkg.name} — {pkg.maxGuests} Pax ({formatRupiah(pkg.price)})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold mb-1">Kuota Tamu (Pax)</label>
-                  <input
-                    type="number"
-                    min={1}
-                    required
-                    value={txMaxGuests}
-                    onChange={(e) => setTxMaxGuests(Number(e.target.value))}
-                    className="w-full px-3 py-2 rounded-xl border border-[#DCD4C0]"
-                  />
+                      <option value="percent">Persentase (%)</option>
+                      <option value="fixed">Nominal Rupiah (Rp)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="font-mono text-[10px] uppercase font-bold text-[#78716C]">
+                      Nilai Potongan ({promoType === 'percent' ? '%' : 'Rp'})
+                    </label>
+                    <input
+                      type="number"
+                      required
+                      min={1}
+                      value={promoValue}
+                      onChange={(e) => setPromoValue(e.target.value)}
+                      className="mt-1 w-full px-3.5 py-2.5 rounded-xl bg-[#FAF7F2] border border-[#E6DDD2] font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-mono text-[10px] uppercase font-bold text-[#78716C]">
+                      Mulai Berlaku
+                    </label>
+                    <input
+                      type="datetime-local"
+                      required
+                      value={promoStartsAt}
+                      onChange={(e) => setPromoStartsAt(e.target.value)}
+                      className="mt-1 w-full px-3 py-2.5 rounded-xl bg-[#FAF7F2] border border-[#E6DDD2] font-mono text-[11px]"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-mono text-[10px] uppercase font-bold text-[#78716C]">
+                      Berakhir Pada
+                    </label>
+                    <input
+                      type="datetime-local"
+                      required
+                      value={promoExpiresAt}
+                      onChange={(e) => setPromoExpiresAt(e.target.value)}
+                      className="mt-1 w-full px-3 py-2.5 rounded-xl bg-[#FAF7F2] border border-[#E6DDD2] font-mono text-[11px]"
+                    />
+                  </div>
                 </div>
+
                 <div>
-                  <label className="block font-semibold mb-1">Nominal Diterima (Rp)</label>
+                  <label className="font-mono text-[10px] uppercase font-bold text-[#78716C]">
+                    Minimal Kapasitas Tamu (0 = semua paket berbayar)
+                  </label>
                   <input
                     type="number"
                     min={0}
-                    required
-                    value={txAmount}
-                    onChange={(e) => setTxAmount(Number(e.target.value))}
-                    className="w-full px-3 py-2 rounded-xl border border-[#DCD4C0]"
+                    value={promoMinGuests}
+                    onChange={(e) => setPromoMinGuests(e.target.value)}
+                    className="mt-1 w-full px-3.5 py-2 rounded-xl bg-[#FAF7F2] border border-[#E6DDD2] font-mono text-xs"
                   />
                 </div>
-              </div>
 
-              <div>
-                <label className="block font-semibold mb-1">Metode / Jenis</label>
-                <select
-                  value={txMethod}
-                  onChange={(e) => {
-                    const m = e.target.value;
-                    setTxMethod(m);
-                    if (m === 'Promo / Komplimen Owner') {
-                      setTxAmount(0);
-                    }
-                  }}
-                  className="w-full px-3 py-2 rounded-xl border border-[#DCD4C0]"
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="w-full py-3.5 rounded-full bg-[#AD5D4E] hover:bg-[#964D3F] text-white text-xs font-bold transition cursor-pointer"
                 >
-                  <option value="Transfer Bank Manual">Transfer Bank Manual</option>
-                  <option value="QRIS Statis / Tunai">QRIS Statis / Tunai</option>
-                  <option value="Promo / Komplimen Owner">Promo / Komplimen Owner (Rp 0)</option>
-                </select>
-              </div>
+                  {saving ? 'Membuat Promo...' : '+ Aktifkan Kode Promo'}
+                </button>
+              </form>
 
-              <div>
-                <label className="block font-semibold mb-1">Catatan (Opsional)</label>
-                <input
-                  type="text"
-                  value={txNote}
-                  onChange={(e) => setTxNote(e.target.value)}
-                  placeholder="Misal: BCA a.n. Budi / Vendor Partner"
-                  className="w-full px-3 py-2 rounded-xl border border-[#DCD4C0]"
-                />
+              {/* Daftar Promo Aktif & Terjadwal */}
+              <div className="rounded-3xl bg-white/85 border border-[#E6DDD2] p-6 space-y-3">
+                <h3 className="font-serif text-xl font-bold">Daftar Promo Tersimpan</h3>
+                {promos.length === 0 ? (
+                  <p className="text-xs text-[#78716C]">Belum ada kode promo yang dibuat.</p>
+                ) : (
+                  promos.map((pr) => {
+                    const now = Date.now();
+                    const isExpired = new Date(pr.expiresAt).getTime() < now;
+                    return (
+                      <div
+                        key={pr.id}
+                        className="p-4 rounded-2xl bg-[#FAF7F2] border border-[#E6DDD2] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-xs font-bold px-2.5 py-0.5 rounded bg-[#1C1B19] text-[#F7F4EF]">
+                              {pr.code}
+                            </span>
+                            <span className="font-bold text-xs">{pr.title}</span>
+                          </div>
+                          <p className="font-mono text-[11px] text-[#AD5D4E] font-bold mt-1">
+                            Diskon{' '}
+                            {pr.discountType === 'percent'
+                              ? `${pr.discountValue}%`
+                              : `Rp ${pr.discountValue.toLocaleString('id-ID')}`}
+                          </p>
+                          <p className="font-mono text-[10px] text-[#78716C]">
+                            {new Date(pr.startsAt).toLocaleDateString('id-ID')} s/d{' '}
+                            {new Date(pr.expiresAt).toLocaleDateString('id-ID')}{' '}
+                            {isExpired ? '(Kedaluwarsa)' : ''}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleTogglePromo(pr)}
+                            className={`px-3 py-1.5 rounded-full font-mono text-[10px] font-bold cursor-pointer ${
+                              pr.isActive && !isExpired
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-stone-200 text-stone-700'
+                            }`}
+                          >
+                            {pr.isActive && !isExpired ? 'Aktif' : 'Nonaktif'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeletePromo(pr.id)}
+                            className="px-2.5 py-1.5 rounded-full bg-red-50 text-red-700 font-mono text-[10px] font-bold cursor-pointer"
+                          >
+                            Hapus
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
               </div>
             </div>
+          </div>
+        )}
 
-            <div className="flex justify-end gap-2 pt-3 border-t border-[#EFECE4]">
+        {/* ================= TAB 5: TRANSAKSI ================= */}
+        {activeTab === 'payments' && (
+          <div className="rounded-3xl bg-white/85 border border-[#E6DDD2] overflow-hidden">
+            <div className="p-5 flex items-center justify-between border-b border-[#E6DDD2]">
+              <h2 className="font-serif text-2xl font-bold">Riwayat Transaksi Pembayaran</h2>
               <button
                 type="button"
-                onClick={() => setShowManualTxModal(false)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold border border-[#DCD4C0] cursor-pointer"
+                onClick={handleExportCsv}
+                className="px-4 py-2 rounded-full bg-[#1C1B19] text-[#F7F4EF] text-xs font-bold cursor-pointer"
               >
-                Batal
-              </button>
-              <button
-                type="submit"
-                disabled={savingTx}
-                className="px-4 py-2 rounded-xl text-xs font-semibold bg-[#B83A2D] text-white cursor-pointer"
-              >
-                {savingTx ? 'Memproses...' : 'Simpan & Aktifkan Paket'}
+                ↓ Unduh CSV
               </button>
             </div>
-          </form>
-        </div>
-      )}
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#FAF7F2] border-b border-[#E6DDD2] font-mono text-[10px] uppercase text-[#78716C]">
+                  <tr>
+                    <th className="p-4">Order ID</th>
+                    <th className="p-4">Acara &amp; Email</th>
+                    <th className="p-4">Paket</th>
+                    <th className="p-4">Nominal</th>
+                    <th className="p-4">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EDE6DC]">
+                  {payments.map((p) => (
+                    <tr key={p.id}>
+                      <td className="p-4 font-mono text-[11px] font-bold">{p.orderId}</td>
+                      <td className="p-4">
+                        <p className="font-bold">{p.eventTitle}</p>
+                        <p className="font-mono text-[10px] text-[#78716C]">{p.ownerEmail}</p>
+                      </td>
+                      <td className="p-4 font-mono">{p.packageTier}</td>
+                      <td className="p-4 font-bold">
+                        Rp {p.amount.toLocaleString('id-ID')}
+                      </td>
+                      <td className="p-4">
+                        <span
+                          className={`font-mono text-[10px] uppercase font-bold px-2.5 py-0.5 rounded-full ${
+                            p.status === 'paid'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : p.status === 'pending'
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-red-100 text-red-800'
+                          }`}
+                        >
+                          {p.status}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* ================= TAB 6: AUDIT LOG ================= */}
+        {activeTab === 'logs' && (
+          <div className="rounded-3xl bg-white/85 border border-[#E6DDD2] p-6 space-y-4">
+            <h2 className="font-serif text-2xl font-bold">Log Aktivitas Owner</h2>
+            <div className="space-y-2.5">
+              {activities.length === 0 ? (
+                <p className="text-xs text-[#78716C]">Belum ada riwayat aktivitas tercatat.</p>
+              ) : (
+                activities.map((act) => (
+                  <div
+                    key={act.id}
+                    className="p-3.5 rounded-2xl bg-[#FAF7F2] border border-[#E6DDD2] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                  >
+                    <div>
+                      <span className="font-bold text-[#1C1B19]">{act.action}</span>
+                      <span className="font-mono text-[10px] text-[#AD5D4E] ml-2">
+                        ({act.actorEmail})
+                      </span>
+                    </div>
+                    <span className="font-mono text-[10px] text-[#78716C]">
+                      {new Date(act.createdAt).toLocaleString('id-ID')}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+      </main>
     </div>
   );
 }

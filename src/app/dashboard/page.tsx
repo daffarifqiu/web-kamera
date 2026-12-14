@@ -13,7 +13,10 @@ function cleanEnvValue(raw?: string): string {
     .replace(/\/+$/, '');
 }
 
-export default async function DashboardIndexPage() {
+export default async function DashboardIndexPage({ searchParams }: { searchParams?: Promise<{ event?: string; asOwner?: string }> }) {
+  const resolvedSearch = (await searchParams) || {};
+  const targetSlug = String(resolvedSearch.event || '').trim();
+  const isOwnerInspect = resolvedSearch.asOwner === '1' || Boolean(targetSlug);
   const session = await auth.api.getSession({
     headers: await headers(),
   });
@@ -38,7 +41,7 @@ export default async function DashboardIndexPage() {
   const isOwner =
     user.role === 'admin' || adminEmails.includes(user.email.toLowerCase());
 
-  if (isOwner) {
+  if (isOwner && !isOwnerInspect) {
     redirect('/kuma-ops-94x7');
   }
 
@@ -54,7 +57,7 @@ export default async function DashboardIndexPage() {
   const { data: events } = await supabaseAdmin
     .from('events')
     .select('id, slug, title, event_date, package_tier, max_guests, created_at')
-    .eq('owner_id', user.id)
+    .eq(isOwner && targetSlug ? 'slug' : 'owner_id', isOwner && targetSlug ? targetSlug : user.id)
     .order('created_at', { ascending: false });
 
   if (!events || events.length === 0) {

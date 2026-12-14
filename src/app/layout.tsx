@@ -28,7 +28,7 @@ const jetbrainsMono = JetBrains_Mono({
 export const metadata: Metadata = {
   title: "kuma. — Kamera Disposable Digital untuk Momen Spesial",
   description:
-    "Lihat hari bahagiamu dari mata semua tamu. Tanpa unduh aplikasi, cukup pindai QR, jepret 24 ekspose analog, dan buka bersama di Kuma Vault.",
+    "Lihat hari bahagiamu dari mata semua tamu. Tanpa unduh aplikasi, cukup pindai QR, jepret 24 ekspose analog, dan buka bersama di Galeri Kuma.",
 };
 
 export default function RootLayout({
@@ -42,9 +42,16 @@ export default function RootLayout({
       suppressHydrationWarning
       className={`${plusJakarta.variable} ${fraunces.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{var t=localStorage.getItem('kuma_theme');if(t==='dark'||(!t&&window.matchMedia('(prefers-color-scheme: dark)').matches)){document.documentElement.setAttribute('data-theme','dark');}else{document.documentElement.setAttribute('data-theme','light');}}catch(e){}})();`,
+          }}
+        />
+      </head>
       <body
         suppressHydrationWarning
-        className="min-h-full flex flex-col bg-[#F7F4EF] text-[#1C1B19] font-sans selection:bg-[#B83A2D] selection:text-[#F7F4EF]"
+        className="min-h-full flex flex-col bg-[#F7F4EF] text-[#1C1B19] font-sans selection:bg-[#AD5D4E] selection:text-[#F7F4EF]"
       >
         {children}
       </body>

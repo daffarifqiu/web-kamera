@@ -59,6 +59,13 @@ export default function HomePage() {
               </details>
             ))}
           </div>
+
+          <div className="text-center pt-4">
+            <Link href="/bantuan" className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-white/85 border border-[#E6DDD2] hover:border-[#AD5D4E] text-xs font-bold text-[#1C1B19] transition">
+              <span>Buka Pusat Bantuan Lengkap</span>
+              <span className="text-[#AD5D4E]">→</span>
+            </Link>
+          </div>
         </section>
       </main>
 
