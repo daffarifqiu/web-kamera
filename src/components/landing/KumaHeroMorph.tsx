@@ -31,7 +31,6 @@ export function KumaHeroMorph() {
       className="relative min-h-[100svh] flex flex-col justify-between overflow-hidden bg-[#EFECE6] text-[#1C1B19] pt-20 pb-8 px-5 sm:px-10 select-none"
     >
       <style>{`
-        /* 1. Camera Bottom Bar: Muncul bersih -> Zoom-out & memudar setelah tombol ditekan */
         @keyframes kumaDeckZoomOut {
           0% {
             transform: scale(0.96);
@@ -56,7 +55,6 @@ export function KumaHeroMorph() {
           }
         }
 
-        /* 2. Tombol Shutter 3D Terakota: Diam -> Ditekan masuk 3D -> Memantul & bertransformasi jadi titik logo kuma. */
         @keyframes kumaShutter3DMorph {
           0% {
             transform: translate(0px, 0px) scale(0.88);
@@ -89,7 +87,6 @@ export function KumaHeroMorph() {
             opacity: 1;
           }
           38% {
-            /* Efek 3D ditekan masuk ke dalam */
             transform: translate(0px, 2px) scale(0.82);
             box-shadow:
               0 1px 3px rgba(0, 0, 0, 0.7),
@@ -100,7 +97,6 @@ export function KumaHeroMorph() {
             opacity: 1;
           }
           47% {
-            /* Rebound setelah ditekan */
             transform: translate(0px, 0px) scale(1.06);
             box-shadow:
               0 8px 18px rgba(160, 62, 45, 0.35),
@@ -110,7 +106,6 @@ export function KumaHeroMorph() {
             opacity: 1;
           }
           62% {
-            /* Ring putih meluruh & lingkaran meluncur ke posisi titik akhir logo kuma. */
             transform: translate(118px, 14px) scale(0.32);
             box-shadow: none;
             border-width: 0px;
@@ -127,7 +122,6 @@ export function KumaHeroMorph() {
           }
         }
 
-        /* 3. Kilau Shutter Flash saat tombol mentok ditekan */
         @keyframes kumaShutterFlash {
           0%, 36% {
             opacity: 0;
@@ -146,7 +140,6 @@ export function KumaHeroMorph() {
           }
         }
 
-        /* 4. Logo Asli kuma. (Vektor Murni): Terlahir dari tengah lingkaran shutter ke bentuk utuh */
         @keyframes kumaLogoEmerge {
           0%, 46% {
             transform: scale(0.24);
@@ -186,7 +179,6 @@ export function KumaHeroMorph() {
         }
       `}</style>
 
-      {/* Editorial Warm Scenic Backdrop + Soft Mist Gradient */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0">
         <img
           src="https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=2000&q=80"
@@ -197,14 +189,11 @@ export function KumaHeroMorph() {
         <div className="kuma-hero-bottom-fade absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-[#F7F4EF] to-transparent" />
       </div>
 
-      {/* MAIN ASYMMETRIC EDITORIAL GRID */}
       <div className="relative z-10 max-w-7xl w-full mx-auto my-auto grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-6 items-center py-6">
-        {/* LEFT COLUMN (Cols 1-5): 3-Phone Cascading Fan dengan Foto Momen Nyata */}
         <div
           className="lg:col-span-5 relative h-[360px] sm:h-[440px] flex items-center justify-center lg:justify-start"
           style={{ perspective: '1200px' }}
         >
-          {/* Phone 1 (Belakang Kiri - Horizontal Cover Event) */}
           <div
             style={{
               transform: `translate3d(${-18 + tilt.x * -10}px, ${118 + tilt.y * 8}px, 0px) rotateZ(-62deg)`,
@@ -231,7 +220,6 @@ export function KumaHeroMorph() {
             </div>
           </div>
 
-          {/* Phone 2 (Tengah - Galeri Kuma Masonry Gallery) */}
           <div
             style={{
               transform: `translate3d(${42 + tilt.x * -16}px, ${10 + tilt.y * -10}px, 30px) rotateZ(-28deg)`,
@@ -275,7 +263,6 @@ export function KumaHeroMorph() {
             </div>
           </div>
 
-          {/* Phone 3 (Depan Tegak - Live Disposable Viewfinder) */}
           <div
             style={{
               transform: `translate3d(${126 + tilt.x * -22}px, ${-28 + tilt.y * -14}px, 60px) rotateZ(0deg)`,
@@ -320,14 +307,12 @@ export function KumaHeroMorph() {
           </div>
         </div>
 
-        {/* RIGHT COLUMN (Cols 6-12): 3D Shutter Button Press -> Original kuma. Logo */}
         <div className="lg:col-span-7 flex flex-col items-center lg:items-end text-center lg:text-right space-y-8 lg:pl-10">
           <div
             onClick={() => setReplayKey((k) => k + 1)}
             title="Klik untuk menekan ulang tombol shutter kuma."
             className="group relative w-full max-w-md h-44 sm:h-52 flex items-center justify-center cursor-pointer lg:mr-6"
           >
-            {/* 4 Corner Viewfinder Crop Marks */}
             <span
               className={`absolute top-0 left-0 w-5 h-5 border-t-2 border-l-2 transition-all duration-700 ${
                 isFinished
@@ -357,38 +342,29 @@ export function KumaHeroMorph() {
               }`}
             />
 
-            {/* STAGE 1: Camera Control Bar (24 | [3D Terracotta Shutter] | ⚡) */}
             <div
               key={`deck-${replayKey}`}
               className="anim-camera-deck absolute flex items-center justify-between w-[270px] sm:w-[300px] px-7 py-5 rounded-[34px] bg-[#161513] border border-white/10 shadow-[0_26px_50px_-12px_rgba(22,21,19,0.5)] pointer-events-none"
             >
-              {/* Left '24' Exposure Counter Pill */}
               <div className="w-11 h-11 rounded-2xl bg-[#262421] border border-white/10 flex items-center justify-center font-mono text-sm font-bold text-[#F7F4EF] shadow-inner">
                 24
               </div>
-
-              {/* Center Spacer (Reserved for the 3D Shutter Button below) */}
               <div className="w-[74px] h-[74px]" />
-
-              {/* Right '⚡' Flash Pill */}
               <div className="w-11 h-11 rounded-2xl bg-[#262421] border border-white/10 flex items-center justify-center text-base shadow-inner">
                 <span className="text-amber-400">⚡</span>
               </div>
             </div>
 
-            {/* Subtle Shutter Click Flash Halo */}
             <div
               key={`flash-${replayKey}`}
               className="anim-shutter-flash absolute w-24 h-24 rounded-full bg-[#F7F4EF] blur-md pointer-events-none"
             />
 
-            {/* STAGE 2: Interactive 3D Terracotta Shutter Button (Presses In -> Morphs into Logo) */}
             <div
               key={`btn-${replayKey}`}
               className="anim-shutter-3d absolute w-[74px] h-[74px] rounded-full bg-[#A03E2D] border-solid pointer-events-none z-10"
             />
 
-            {/* STAGE 3: Exact Original Brand Vector Logo kuma. */}
             <svg
               key={`logo-${replayKey}`}
               xmlns="http://www.w3.org/2000/svg"
@@ -416,7 +392,6 @@ export function KumaHeroMorph() {
             </svg>
           </div>
 
-          {/* Editorial Headline & Copy */}
           <div className="max-w-lg space-y-4">
             <div className="inline-flex items-center gap-2 font-mono text-[10px] sm:text-[11px] font-bold tracking-[0.2em] uppercase text-[#57534E]">
               <span>24 EXPOSURES · ANALOG SOUL</span>
@@ -435,7 +410,6 @@ export function KumaHeroMorph() {
             </p>
           </div>
 
-          {/* Primary CTA + Micro-Copy + Social Proof Badge */}
           <div className="flex flex-col items-center lg:items-end space-y-2.5 pt-1">
             <div className="flex flex-wrap items-center justify-center lg:justify-end gap-3">
               <Link
@@ -467,7 +441,6 @@ export function KumaHeroMorph() {
         </div>
       </div>
 
-      {/* Bottom Scroll Cue */}
       <div className="relative z-10 flex flex-col items-center gap-1 text-[#57534E] pt-2">
         <span className="font-mono text-[9px] uppercase tracking-[0.25em]">
           Scroll ke bawah

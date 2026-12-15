@@ -128,6 +128,7 @@ export async function GET(
         shots_per_guest: event.shots_per_guest || 24,
         paid_amount: Number(event.paid_amount) || 0,
         guest_gallery_mode: event.guest_gallery_mode || 'own_only',
+        cover_photo_url: event.cover_photo_url || null,
         expires_at: event.expires_at,
       },
       stats: {
@@ -179,6 +180,12 @@ export async function PATCH(
     // Pembaruan pengaturan acara, Kuma Vault, & kartu meja
     const updates: Record<string, unknown> = {};
 
+    if (body.coverPhotoUrl !== undefined) {
+      updates.cover_photo_url = body.coverPhotoUrl || null;
+    }
+    if (typeof body.coverPhotoId === 'string' && body.coverPhotoId.trim()) {
+      updates.cover_photo_url = `/api/photos/stream?id=${encodeURIComponent(body.coverPhotoId.trim())}&variant=preview`;
+    }
     if (typeof body.title === 'string' && body.title.trim()) {
       updates.title = body.title.trim();
     }

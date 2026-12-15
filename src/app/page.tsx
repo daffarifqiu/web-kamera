@@ -67,6 +67,40 @@ export default function HomePage() {
             </Link>
           </div>
         </section>
+        {/* CTA NEUMORPHIC PENUTUP */}
+        <section className="py-16 sm:py-24 px-4 sm:px-8 max-w-5xl mx-auto">
+          <div className="rounded-[36px] bg-[#F3EDE4] dark:bg-[#181614] p-8 sm:p-14 text-center shadow-[14px_14px_28px_#DCD3C5,-14px_-14px_28px_#FFFFFF] dark:shadow-[14px_14px_28px_#080706,-10px_-10px_24px_#25221F] border border-white/60 dark:border-white/5 transition-colors duration-300">
+            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#F3EDE4] dark:bg-[#181614] shadow-[inset_4px_4px_8px_#DCD3C5,inset_-4px_-4px_8px_#FFFFFF] dark:shadow-[inset_4px_4px_8px_#080706,inset_-4px_-4px_8px_#25221F] font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-[#AD5D4E] mb-5">
+              <span>SIAP DALAM 2 MENIT</span>
+            </div>
+
+            <div className="max-w-2xl mx-auto space-y-4">
+              <h2 className="font-serif text-3xl sm:text-5xl font-bold text-[#1C1B19] dark:text-[#F5F1EA] leading-tight">
+                Bikin acaramu makin hidup dari cerita para tamu.
+              </h2>
+              <p className="text-sm sm:text-base text-[#57534E] dark:text-[#B5AEA4] leading-relaxed">
+                Cobain gratis buat 5 tamu pertama di <strong className="text-[#1C1B19] dark:text-[#F5F1EA]">kuma.</strong>—gampang disiapin, tanpa ribet instal aplikasi.
+              </p>
+            </div>
+
+            <div className="mt-9 flex flex-wrap items-center justify-center gap-4">
+              <Link
+                href="/create"
+                className="inline-flex items-center gap-2.5 px-8 py-4 rounded-2xl bg-[#AD5D4E] hover:bg-[#994E40] active:scale-[0.98] text-white font-bold text-sm shadow-[6px_6px_14px_rgba(173,93,78,0.38),-4px_-4px_10px_rgba(255,255,255,0.65)] dark:shadow-[6px_6px_14px_rgba(0,0,0,0.6),-3px_-3px_8px_rgba(255,255,255,0.06)] transition"
+              >
+                <span>Mulai Buat Acara</span>
+                <span>→</span>
+              </Link>
+
+              <Link
+                href="/bantuan"
+                className="inline-flex items-center gap-2 px-7 py-4 rounded-2xl bg-[#F3EDE4] dark:bg-[#181614] text-[#1C1B19] dark:text-[#F5F1EA] font-semibold text-sm shadow-[7px_7px_15px_#DCD3C5,-7px_-7px_15px_#FFFFFF] dark:shadow-[7px_7px_15px_#080706,-5px_-5px_12px_#25221F] active:shadow-[inset_4px_4px_8px_#DCD3C5,inset_-4px_-4px_8px_#FFFFFF] dark:active:shadow-[inset_4px_4px_8px_#080706,inset_-4px_-4px_8px_#25221F] transition"
+              >
+                <span>Pusat Bantuan</span>
+              </Link>
+            </div>
+          </div>
+        </section>
       </main>
 
       {/* FOOTER */}

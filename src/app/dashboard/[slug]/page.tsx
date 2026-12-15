@@ -331,6 +331,55 @@ function HostDashboardContent() {
     }
   };
 
+  const [savingCover, setSavingCover] = useState(false);
+
+  const handleUploadCoverFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !slug) return;
+    setSavingCover(true);
+    try {
+      const dataUrl = await compressCoverImageFile(file);
+      const res = await fetch(`/api/dashboard/events/${slug}/photos`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ coverPhotoUrl: dataUrl }),
+      });
+      if (res.ok) {
+        await refreshDashboard();
+        setSettingsSavedMsg('Foto cover prewedding berhasil dipasang di lobby tamu!');
+        window.setTimeout(() => setSettingsSavedMsg(null), 3500);
+      }
+    } finally {
+      setSavingCover(false);
+    }
+  };
+
+  const handleSetPhotoAsCover = async (photoId: string | null) => {
+    if (!slug) return;
+    setSavingCover(true);
+    try {
+      const res = await fetch(`/api/dashboard/events/${slug}/photos`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(
+          photoId ? { coverPhotoId: photoId } : { coverPhotoUrl: null }
+        ),
+      });
+      if (res.ok) {
+        await refreshDashboard();
+        setSettingsSavedMsg(
+          photoId
+            ? 'Foto terpilih berhasil dijadikan cover lobby tamu!'
+            : 'Cover foto acara dihapus.'
+        );
+        window.setTimeout(() => setSettingsSavedMsg(null), 3000);
+      }
+    } finally {
+      setSavingCover(false);
+    }
+  };
+
   const handleTogglePhotoHidden = async (photo: PhotoItem) => {
     if (!session?.user || !slug) return;
     setTogglingPhotoId(photo.id);
@@ -834,6 +883,15 @@ function HostDashboardContent() {
                       >
                         {photo.is_hidden ? 'Tampilkan' : 'Sembunyikan'}
                       </button>
+                      <button
+                        type="button"
+                        disabled={savingCover}
+                        onClick={() => handleSetPhotoAsCover(photo.id)}
+                        title="Jadikan Cover Lobby Tamu"
+                        className="py-1.5 px-2.5 rounded-full bg-[#EFECE6] border border-[#DFD9CE] hover:border-[#B83A2D] text-[#1C1B19] font-semibold text-[11px] transition cursor-pointer"
+                      >
+                        Cover
+                      </button>
                       <a
                         href={photo.downloadUrl}
                         download
@@ -867,6 +925,63 @@ function HostDashboardContent() {
                 {settingsSavedMsg}
               </p>
             )}
+
+            {/* Foto Cover Lobby Acara (Prewedding / Poster) */}
+            <div className="rounded-2xl bg-[#F7F4EF] border border-[#DFD9CE] p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <label className="text-xs font-bold text-[#1C1B19]">
+                    Foto Cover Lobby Tamu (Prewedding)
+                  </label>
+                  <p className="text-[11px] text-[#57534E]">
+                    Muncul full-bleed di halaman pertama saat tamu memindai QR Code.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <label className="px-3.5 py-2 rounded-full bg-[#1C1B19] hover:bg-[#B83A2D] text-[#F7F4EF] text-[11px] font-semibold transition cursor-pointer">
+                    {savingCover ? 'Mengunggah...' : 'Pilih Foto Cover'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={savingCover}
+                      onChange={handleUploadCoverFile}
+                      className="hidden"
+                    />
+                  </label>
+                  {(ev as { cover_photo_url?: string | null })?.cover_photo_url && (
+                    <button
+                      type="button"
+                      disabled={savingCover}
+                      onClick={() => handleSetPhotoAsCover(null)}
+                      className="px-3 py-2 rounded-full bg-red-50 text-red-700 hover:bg-red-600 hover:text-white text-[11px] font-semibold transition cursor-pointer"
+                    >
+                      Hapus
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {(ev as { cover_photo_url?: string | null })?.cover_photo_url && (
+                <div className="relative h-44 w-full rounded-xl overflow-hidden border border-[#DFD9CE] bg-[#1C1B19]">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={(ev as { cover_photo_url?: string | null }).cover_photo_url || ''}
+                    alt="Pratinjau Cover Acara"
+                    className="w-full h-full object-cover"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent flex items-end p-3.5">
+                    <div>
+                      <p className="font-serif text-lg font-bold text-white leading-tight">
+                        {titleInput || ev?.title}
+                      </p>
+                      <p className="font-mono text-[10px] text-white/75">
+                        Pratinjau Tampilan Lobby Tamu (/e/{slug})
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1">
@@ -1290,6 +1405,23 @@ function HostDashboardContent() {
       )}
     </main>
   );
+}
+
+async function compressCoverImageFile(file: File): Promise<string> {
+  const bitmap = await createImageBitmap(file);
+  const maxDim = 1280;
+  const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
+  const w = Math.round(bitmap.width * scale);
+  const h = Math.round(bitmap.height * scale);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas tidak didukung');
+  ctx.drawImage(bitmap, 0, 0, w, h);
+  bitmap.close();
+  return canvas.toDataURL('image/jpeg', 0.84);
 }
 
 export default function HostDashboardPage() {

@@ -8,7 +8,8 @@ function getSupabaseAdmin() {
     .replace(/\/+$/, '');
   const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || '')
     .trim()
-    .replace(/^["']+|["']+$/g, '');
+    .replace(/^["']+|["']+$/g, '')
+    .replace(/\/+$/, '');
   return createClient(url, key);
 }
 
@@ -60,13 +61,15 @@ export async function POST(
     // Ambil metadata lengkap acara kuma.
     const { data: eventMeta } = await supabaseAdmin
       .from('events')
-      .select(
-        'id, title, event_date, event_category, reveal_mode, reveal_at, locked_preset, frame_theme, guest_gallery_mode, shots_per_guest'
-      )
+      .select('*')
       .eq('slug', slug)
       .single();
 
     let savedGuestName = rawGuestName;
+    let totalMoments = 0;
+    let activeGuests = 1;
+    let fallbackPhotoId: string | null = null;
+
     if (eventMeta?.id) {
       if (rawGuestName) {
         await supabaseAdmin
@@ -83,6 +86,30 @@ export async function POST(
           .maybeSingle();
         savedGuestName = existingSession?.guest_name || '';
       }
+
+      const [momentsRes, guestsRes, firstPhotoRes] = await Promise.all([
+        supabaseAdmin
+          .from('photos')
+          .select('id', { count: 'exact', head: true })
+          .eq('event_id', eventMeta.id)
+          .eq('is_hidden', false),
+        supabaseAdmin
+          .from('guest_sessions')
+          .select('id', { count: 'exact', head: true })
+          .eq('event_id', eventMeta.id),
+        supabaseAdmin
+          .from('photos')
+          .select('id')
+          .eq('event_id', eventMeta.id)
+          .eq('is_hidden', false)
+          .order('created_at', { ascending: true })
+          .limit(1)
+          .maybeSingle(),
+      ]);
+
+      totalMoments = momentsRes.count || 0;
+      activeGuests = Math.max(1, guestsRes.count || 1);
+      fallbackPhotoId = firstPhotoRes.data?.id || null;
     }
 
     const isVaultLocked =
@@ -90,6 +117,17 @@ export async function POST(
       (eventMeta?.reveal_mode === 'scheduled' &&
         Boolean(eventMeta?.reveal_at) &&
         new Date() < new Date(eventMeta.reveal_at));
+
+    const customCover =
+      typeof eventMeta?.cover_photo_url === 'string' && eventMeta.cover_photo_url.trim()
+        ? eventMeta.cover_photo_url.trim()
+        : null;
+
+    const coverPhotoUrl =
+      customCover ||
+      (!isVaultLocked && fallbackPhotoId
+        ? `/api/photos/stream?id=${fallbackPhotoId}&variant=preview&st=${encodeURIComponent(sessionToken)}`
+        : null);
 
     return NextResponse.json({
       ...data,
@@ -106,6 +144,11 @@ export async function POST(
             frameTheme: eventMeta.frame_theme || 'paper',
             guestGalleryMode: eventMeta.guest_gallery_mode || 'own_only',
             shotsPerGuest: eventMeta.shots_per_guest || 24,
+            maxGuests: Number(eventMeta.max_guests || 5),
+            expiresAt: eventMeta.expires_at || null,
+            totalMoments,
+            activeGuests,
+            coverPhotoUrl,
           }
         : null,
     });
