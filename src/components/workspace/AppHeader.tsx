@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { BRAND_CONFIG } from '@/lib/kuma-pricing';
 import { signOut } from '@/lib/auth-client';
+import { getKumaCopy, type KumaLocale } from '@/lib/kuma-copy';
+import { useKumaLocale } from '@/lib/kuma-locale';
 
 export interface HeaderUser {
   name?: string | null;
@@ -17,15 +19,24 @@ export type WorkspaceNavKey = 'acara' | 'order' | 'ajak-teman' | 'settings';
 interface AppHeaderProps {
   user: HeaderUser;
   activeNav?: WorkspaceNavKey;
+  locale?: KumaLocale;
+  onLocaleChange?: (next: KumaLocale) => void;
 }
 
-const NAV_ITEMS: { key: Exclude<WorkspaceNavKey, 'settings'>; label: string; href: string }[] = [
-  { key: 'acara', label: 'Acara', href: '/dashboard' },
-  { key: 'order', label: 'Order', href: '/orders' },
-  { key: 'ajak-teman', label: 'Ajak Teman', href: '/ajak-teman' },
+const NAV_ITEMS: { key: Exclude<WorkspaceNavKey, 'settings'>; idLabel: string; enLabel: string; href: string }[] = [
+  { key: 'acara', idLabel: 'Acara', enLabel: 'Events', href: '/dashboard' },
+  { key: 'order', idLabel: 'Order', enLabel: 'Orders', href: '/orders' },
+  { key: 'ajak-teman', idLabel: 'Ajak Teman', enLabel: 'Invite', href: '/ajak-teman' },
 ];
 
-export function AppHeader({ user, activeNav }: AppHeaderProps) {
+export function AppHeader({ user, activeNav, locale: propLocale, onLocaleChange }: AppHeaderProps) {
+  const { locale: storedLocale, setLocale: setStoredLocale } = useKumaLocale('id');
+  const locale = propLocale ?? storedLocale;
+  const copy = getKumaCopy(locale);
+  const handleSelectLocale = (next: KumaLocale) => {
+    setStoredLocale(next);
+    onLocaleChange?.(next);
+  };
   const router = useRouter();
   const [notifOpen, setNotifOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -112,7 +123,7 @@ export function AppHeader({ user, activeNav }: AppHeaderProps) {
                       : 'text-[#57534E] dark:text-[#B5AEA4] hover:text-[#141311] dark:hover:text-[#F5F1EA] hover:bg-[#EFE8DD] dark:hover:bg-[#26231F]'
                   }`}
                 >
-                  {item.label}
+                  {locale === 'en' ? item.enLabel : item.idLabel}
                 </Link>
               );
             })}
@@ -161,6 +172,29 @@ export function AppHeader({ user, activeNav }: AppHeaderProps) {
           </div>
 
           {/* Toggle Light / Dark Mode */}
+                    <div
+            role="group"
+            aria-label="Language"
+            className="inline-flex items-center rounded-full border border-[#DFD6C9] dark:border-[#3A352E] bg-[#EFE9DF] dark:bg-[#22201C] p-0.5 text-[11px] font-semibold"
+          >
+            {(['id', 'en'] as const).map((code) => {
+              const active = locale === code;
+              return (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => handleSelectLocale(code)}
+                  className={`px-2 py-0.5 rounded-full uppercase transition cursor-pointer ${
+                    active
+                      ? 'bg-[#181614] text-[#F7F4EF] dark:bg-[#F5F1EA] dark:text-[#181614]'
+                      : 'text-[#6B665E] dark:text-[#A8A29E] hover:text-[#181614] dark:hover:text-[#F5F1EA]'
+                  }`}
+                >
+                  {code}
+                </button>
+              );
+            })}
+          </div>
           <button
             type="button"
             onClick={handleToggleTheme}
@@ -282,7 +316,7 @@ export function AppHeader({ user, activeNav }: AppHeaderProps) {
                   : 'bg-[#FFFDF9] dark:bg-[#1C1A17] border border-[#E6DDD2] dark:border-[#2E2B26] text-[#57534E] dark:text-[#B5AEA4]'
               }`}
             >
-              {item.label}
+              {locale === 'en' ? item.enLabel : item.idLabel}
             </Link>
           );
         })}

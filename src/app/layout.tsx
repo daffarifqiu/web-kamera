@@ -5,6 +5,7 @@ import {
   JetBrains_Mono,
 } from "next/font/google";
 import "./globals.css";
+import { kumaEditorialItalic } from "@/lib/kuma-fonts";
 
 const plusJakarta = Plus_Jakarta_Sans({
   variable: "--font-sans",
@@ -40,7 +41,7 @@ export default function RootLayout({
     <html
       lang="id"
       suppressHydrationWarning
-      className={`${plusJakarta.variable} ${fraunces.variable} ${jetbrainsMono.variable} h-full antialiased`}
+      className={`${plusJakarta.variable} ${fraunces.variable} ${jetbrainsMono.variable} ${kumaEditorialItalic.variable} h-full antialiased`}
     >
       <head>
         <script

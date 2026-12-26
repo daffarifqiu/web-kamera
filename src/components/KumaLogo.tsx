@@ -16,7 +16,7 @@ export function KumaLogo({
       ? 'fill-[#24231e]'
       : variant === 'inherit'
       ? 'fill-current'
-      : 'kuma-logo-word fill-[#24231e] transition-colors duration-300';
+      : 'kuma-logo-word fill-[#24231e] dark:fill-[#F5F1EA] transition-colors duration-300';
 
   return (
     <svg

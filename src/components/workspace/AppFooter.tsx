@@ -1,8 +1,9 @@
 import React from 'react';
 import Link from 'next/link';
 import { BRAND_CONFIG } from '@/lib/kuma-pricing';
+import type { KumaLocale } from '@/lib/kuma-copy';
 
-export function AppFooter() {
+export function AppFooter({ locale = 'id' }: { locale?: KumaLocale }) {
   return (
     <footer className="border-t border-[#E6DDD2] dark:border-[#2E2B26] bg-[#F7F4EF] dark:bg-[#141311] mt-12">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-sm text-[#6B665E] dark:text-[#A8A29E]">
@@ -11,7 +12,7 @@ export function AppFooter() {
             {BRAND_CONFIG.name}
           </span>
           <span aria-hidden="true" className="opacity-40">·</span>
-          <span>Kamera analog tamu untuk acaramu.</span>
+          <span>{locale === 'en' ? 'Analog-style guest camera for your event.' : 'Kamera analog tamu untuk acaramu.'}</span>
         </div>
 
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2">

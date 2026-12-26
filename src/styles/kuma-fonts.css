@@ -1,0 +1,20 @@
+:root {
+  --font-kuma-sans: var(--font-sans, "Plus Jakarta Sans", "Helvetica Neue", Helvetica, Arial, sans-serif);
+  --font-kuma-display-italic: var(--font-kuma-display-italic, var(--font-serif, Georgia, serif));
+}
+
+.font-kuma-sans {
+  font-family: var(--font-kuma-sans);
+}
+
+.font-kuma-brand {
+  font-family: var(--font-kuma-sans);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+.font-kuma-editorial-italic {
+  font-family: var(--font-kuma-display-italic);
+  font-style: italic;
+  font-weight: 400;
+}
