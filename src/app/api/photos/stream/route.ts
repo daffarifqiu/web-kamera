@@ -93,7 +93,7 @@ export async function GET(req: NextRequest) {
         return NextResponse.json({ error: 'PHOTO_HIDDEN' }, { status: 403 });
       }
 
-      // 2. Cek apakah Kuma Vault masih dikunci atau belum masuk jadwal reveal
+      // 2. Cek apakah Galeri Kuma masih dikunci atau belum masuk jadwal reveal
       const revealMode = eventRel?.reveal_mode || 'live';
       if (revealMode === 'locked') {
         return NextResponse.json({ error: 'VAULT_LOCKED' }, { status: 403 });

@@ -48,7 +48,7 @@ const HOST_CARDS: HowCardItem[] = [
   },
   {
     step: '03',
-    tag: 'KUMA VAULT HD',
+    tag: 'GALERI KUMA HD',
     title: 'Buka & Unduh Semua Foto',
     description:
       'Semua foto candid tamu terkumpul rapi dan bisa kamu unduh sekaligus.',

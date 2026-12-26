@@ -423,7 +423,7 @@ export default function DisposableCamera({
             <h2 className="font-serif text-3xl text-[#F7F4EF]">Roll Filmmu Sudah Habis</h2>
             <p className="text-xs text-[#A8A29E] leading-relaxed max-w-xs">
               Terima kasih telah mengabadikan momen terbaik hari ini. Semua jepretanmu
-              tersimpan aman di Kuma Vault.
+              tersimpan aman di Galeri Kuma.
             </p>
             {onOpenVault && (
               <button
@@ -431,7 +431,7 @@ export default function DisposableCamera({
                 onClick={onOpenVault}
                 className="mt-2 px-6 py-3 rounded-full bg-[#B83A2D] hover:bg-[#9E2F24] text-[#F7F4EF] font-semibold text-xs transition"
               >
-                Buka Kuma Vault →
+                Buka Galeri Kuma →
               </button>
             )}
           </div>
@@ -507,7 +507,7 @@ export default function DisposableCamera({
           <span className="w-12 h-12 rounded-full border border-white/35 block" />
         </button>
 
-        {/* Kanan: Pintasan Kuma Vault */}
+        {/* Kanan: Pintasan Galeri Kuma */}
         <button
           type="button"
           onClick={onOpenVault}

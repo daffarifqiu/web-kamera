@@ -22,7 +22,7 @@ export const createEventSchema = z.object({
     .max(80, 'Nama acara maksimal 80 karakter')
     .transform(sanitizeText),
   eventDate: z.string().min(4, 'Tanggal acara wajib diisi'),
-  vaultOpenAt: z.string().min(4, 'Waktu buka Kuma Vault wajib diisi'),
+  vaultOpenAt: z.string().min(4, 'Waktu buka Galeri Kuma wajib diisi'),
   maxExposures: z.number().int().min(12).max(36).default(24),
   maxGuests: z.number().int().min(1).max(1000).default(5),
 });

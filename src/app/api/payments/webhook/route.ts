@@ -117,6 +117,64 @@ export async function POST(req: NextRequest) {
         message: `Pembayaran LUNAS (${order_id}) — Paket ${payment.package_tier} aktif`,
         metadata: { order_id, event_id: payment.event_id, amount: gross_amount },
       });
+
+      // Catat referral_redemptions secara idempotent jika pemilik acara punya atribusi kode referral
+      if (payment.event_id && order_id) {
+        try {
+          const { data: existingRedemption } = await supabaseAdmin
+            .from('referral_redemptions')
+            .select('id')
+            .eq('order_id', String(order_id))
+            .maybeSingle();
+
+          if (!existingRedemption?.id) {
+            const { data: evOwner } = await supabaseAdmin
+              .from('events')
+              .select('owner_id, owner_email')
+              .eq('id', payment.event_id)
+              .maybeSingle();
+
+            const ownerEmail = (evOwner?.owner_email || '').trim().toLowerCase();
+            const ownerId = evOwner?.owner_id || null;
+
+            let refCode: string | null = null;
+            if (ownerEmail) {
+              const { data: attrRow } = await supabaseAdmin
+                .from('referral_attributions')
+                .select('referral_code')
+                .eq('referred_email', ownerEmail)
+                .maybeSingle();
+              if (attrRow?.referral_code) {
+                refCode = String(attrRow.referral_code).trim().toUpperCase();
+              }
+            }
+
+            if (refCode) {
+              const { data: codeRow } = await supabaseAdmin
+                .from('referral_codes')
+                .select('code, owner_id')
+                .eq('code', refCode)
+                .maybeSingle();
+
+              if (codeRow?.owner_id && codeRow.owner_id !== ownerId) {
+                const paidAmt = Number(payment.amount || gross_amount || 0);
+                const rewardAmt = Math.round(paidAmt * 0.1);
+                await supabaseAdmin.from('referral_redemptions').insert({
+                  referral_code: codeRow.code,
+                  referrer_owner_id: codeRow.owner_id,
+                  referred_user_id: ownerId,
+                  referred_email: ownerEmail || 'unknown@kuma.id',
+                  order_id: String(order_id),
+                  status: 'credited',
+                  reward_amount: rewardAmt,
+                });
+              }
+            }
+          }
+        } catch {
+          // Best-effort: jangan gagalkan webhook bila tabel atribusi belum tersedia
+        }
+      }
     } else if (isFailed) {
       await supabaseAdmin
         .from('payments')

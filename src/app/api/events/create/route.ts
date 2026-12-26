@@ -86,7 +86,7 @@ export async function POST(req: NextRequest) {
     const tableCardMessage =
       typeof body.tableCardMessage === 'string' && body.tableCardMessage.trim()
         ? body.tableCardMessage.trim().slice(0, 180)
-        : 'Scan QR untuk memotret 24 ekspose analog. Foto terkumpul di Kuma Vault.';
+        : 'Scan QR untuk memotret 24 ekspose analog. Foto terkumpul di Galeri Kuma.';
     const guestGalleryMode =
       body.guestGalleryMode === 'all_photos' ? 'all_photos' : 'own_only';
 
@@ -175,7 +175,38 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    return NextResponse.json({
+        // Sambungkan cookie kuma_ref -> referral_attributions (first-touch, best-effort)
+    try {
+      const refCookie = (req.cookies.get('kuma_ref')?.value || '').trim().toUpperCase();
+      const ownerEmail = (user.email || '').trim().toLowerCase();
+      if (refCookie && ownerEmail) {
+        const { data: codeRow } = await supabaseAdmin
+          .from('referral_codes')
+          .select('code, owner_id')
+          .eq('code', refCookie)
+          .maybeSingle();
+
+        if (codeRow?.code && codeRow.owner_id !== user.id) {
+          const { data: existingAttr } = await supabaseAdmin
+            .from('referral_attributions')
+            .select('id')
+            .eq('referred_email', ownerEmail)
+            .maybeSingle();
+
+          if (!existingAttr?.id) {
+            await supabaseAdmin.from('referral_attributions').insert({
+              referral_code: codeRow.code,
+              referrer_owner_id: codeRow.owner_id,
+              referred_user_id: user.id,
+              referred_email: ownerEmail,
+            });
+          }
+        }
+      }
+    } catch {
+      // Abaikan bila tabel referral_attributions belum tersedia
+    }
+return NextResponse.json({
       ok: true,
       slug: newEvent.slug,
       title: newEvent.title,

@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { computeEventStatus, normalizeAlbumAccessMode } from '@/lib/kuma-events';
+import { EVENT_DURATION_CONFIG } from '@/lib/kuma-pricing';
 
 function cleanEnvValue(raw?: string): string {
   return (raw || '')
@@ -61,6 +63,59 @@ export async function POST(
 
       if (!slug || !eventId || !sessionToken || !photoId) {
         return NextResponse.json({ error: 'Data foto tidak lengkap.' }, { status: 400 });
+      }
+
+      const { data: guardEvent } = await supabaseAdmin
+        .from('events')
+        .select('id, event_date, expires_at, album_access_mode, tz_offset_minutes')
+        .eq('id', eventId)
+        .eq('slug', slug)
+        .maybeSingle();
+
+      if (!guardEvent) {
+        return NextResponse.json(
+          { error: 'Acara tidak ditemukan.' },
+          { status: 404 }
+        );
+      }
+
+      const guardMode = normalizeAlbumAccessMode(
+        typeof guardEvent.album_access_mode === 'string'
+          ? guardEvent.album_access_mode
+          : null
+      );
+      const guardTz =
+        typeof guardEvent.tz_offset_minutes === 'number'
+          ? guardEvent.tz_offset_minutes
+          : EVENT_DURATION_CONFIG.defaultTzOffsetMinutes;
+      const guardStatus = computeEventStatus({
+        accessMode: guardMode,
+        eventDateYmd:
+          typeof guardEvent.event_date === 'string'
+            ? guardEvent.event_date.slice(0, 10)
+            : null,
+        expiresAtIso:
+          typeof guardEvent.expires_at === 'string'
+            ? guardEvent.expires_at
+            : null,
+        tzOffsetMinutes: guardTz,
+      });
+
+      if (!guardStatus.isOpen) {
+        const isPaused = guardMode === 'force_closed' || guardStatus.status === 'scheduled';
+        return NextResponse.json(
+          {
+            error:
+              guardStatus.status === 'expired'
+                ? 'Masa simpan galeri acara ini sudah berakhir.'
+                : guardMode === 'force_closed'
+                ? 'Kamera sedang ditutup sementara oleh penyelenggara acara.'
+                : guardStatus.status === 'scheduled'
+                ? 'Kamera acara ini belum dibuka.'
+                : 'Masa memotret acara ini sudah selesai.',
+          },
+          { status: isPaused ? 423 : 403 }
+        );
       }
 
       const { data, error } = await supabaseAdmin.rpc('claim_shot_slot', {
@@ -137,6 +192,59 @@ export async function POST(
 
       if (!slug || !eventId || !sessionToken || !photoId || !originalFile) {
         return NextResponse.json({ error: 'Data foto tidak lengkap.' }, { status: 400 });
+      }
+
+      const { data: guardEvent } = await supabaseAdmin
+        .from('events')
+        .select('id, event_date, expires_at, album_access_mode, tz_offset_minutes')
+        .eq('id', eventId)
+        .eq('slug', slug)
+        .maybeSingle();
+
+      if (!guardEvent) {
+        return NextResponse.json(
+          { error: 'Acara tidak ditemukan.' },
+          { status: 404 }
+        );
+      }
+
+      const guardMode = normalizeAlbumAccessMode(
+        typeof guardEvent.album_access_mode === 'string'
+          ? guardEvent.album_access_mode
+          : null
+      );
+      const guardTz =
+        typeof guardEvent.tz_offset_minutes === 'number'
+          ? guardEvent.tz_offset_minutes
+          : EVENT_DURATION_CONFIG.defaultTzOffsetMinutes;
+      const guardStatus = computeEventStatus({
+        accessMode: guardMode,
+        eventDateYmd:
+          typeof guardEvent.event_date === 'string'
+            ? guardEvent.event_date.slice(0, 10)
+            : null,
+        expiresAtIso:
+          typeof guardEvent.expires_at === 'string'
+            ? guardEvent.expires_at
+            : null,
+        tzOffsetMinutes: guardTz,
+      });
+
+      if (!guardStatus.isOpen) {
+        const isPaused = guardMode === 'force_closed' || guardStatus.status === 'scheduled';
+        return NextResponse.json(
+          {
+            error:
+              guardStatus.status === 'expired'
+                ? 'Masa simpan galeri acara ini sudah berakhir.'
+                : guardMode === 'force_closed'
+                ? 'Kamera sedang ditutup sementara oleh penyelenggara acara.'
+                : guardStatus.status === 'scheduled'
+                ? 'Kamera acara ini belum dibuka.'
+                : 'Masa memotret acara ini sudah selesai.',
+          },
+          { status: isPaused ? 423 : 403 }
+        );
       }
 
       const { data, error } = await supabaseAdmin.rpc('claim_shot_slot', {

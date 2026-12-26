@@ -2,6 +2,7 @@
 
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import QRCode from 'qrcode';
 import { useParams } from 'next/navigation';
 import DisposableCamera, {
   KUMA_PRESETS,
@@ -26,6 +27,13 @@ interface EventMeta {
   totalMoments: number;
   activeGuests: number;
   coverPhotoUrl: string | null;
+  albumAccessMode?: 'scheduled' | 'force_open' | 'force_closed';
+  albumStatus?: 'open' | 'scheduled' | 'closed' | 'expired';
+  albumStatusLabel?: string;
+  isCameraOpen?: boolean;
+  cameraOpensAt?: string | null;
+  cameraClosesAt?: string | null;
+  allowLikes?: boolean;
 }
 
 interface EventSessionData {
@@ -47,13 +55,15 @@ interface GuestPhotoItem {
   guestName: string;
   preset: string;
   createdAt: string;
+  likesCount?: number;
+  likedByMe?: boolean;
   previewUrl: string;
   originalUrl: string;
   downloadUrl: string;
 }
 
 function formatScheduleWIB(iso?: string | null): string {
-  if (!iso) return 'menunggu host membuka Kuma Vault';
+  if (!iso) return 'menunggu host membuka Galeri Kuma';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return 'sesuai jadwal host';
   return (
@@ -208,12 +218,15 @@ function GuestEventContent() {
     'loading'
   );
   const [errorCode, setErrorCode] = useState<string>('DEFAULT');
+  const [errorMessage, setErrorMessage] = useState<string>('');
   const [sessionData, setSessionData] = useState<EventSessionData | null>(null);
 
   const [guestName, setGuestName] = useState<string>('');
   const [nameInput, setNameInput] = useState<string>('');
   const [hasEnteredCamera, setHasEnteredCamera] = useState<boolean>(false);
   const [showQrModal, setShowQrModal] = useState<boolean>(false);
+  const [qrModalDataUrl, setQrModalDataUrl] = useState<string>('');
+  const [qrModalError, setQrModalError] = useState<boolean>(false);
   const [uploadingFromGallery, setUploadingFromGallery] = useState<boolean>(false);
   const [lobbyToast, setLobbyToast] = useState<string | null>(null);
   const galleryFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -231,6 +244,7 @@ function GuestEventContent() {
   const [myLockedCount, setMyLockedCount] = useState<number>(0);
   const [loadingGallery, setLoadingGallery] = useState<boolean>(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [likingPhotoId, setLikingPhotoId] = useState<string | null>(null);
   const [sharingStory, setSharingStory] = useState<boolean>(false);
   const touchStartX = useRef<number | null>(null);
 
@@ -284,6 +298,8 @@ function GuestEventContent() {
 
         if (!res.ok || !data.ok) {
           setErrorCode(data.error || 'DEFAULT');
+          const apiMsg = (data as { message?: unknown }).message;
+          setErrorMessage(typeof apiMsg === 'string' ? apiMsg : '');
           setStatus('error');
           return;
         }
@@ -304,10 +320,14 @@ function GuestEventContent() {
         setFrameTheme(meta?.frameTheme || 'paper');
         setLiveMomentsCount(meta?.totalMoments || 0);
         setEffectiveRemainingShots(Math.max(0, data.remaining_shots - pendingLocal.length));
+        if (meta?.isCameraOpen === false) {
+          setActiveTab('vault');
+        }
         setStatus('ready');
       } catch {
         if (active) {
           setErrorCode('DEFAULT');
+          setErrorMessage('');
           setStatus('error');
         }
       }
@@ -318,6 +338,28 @@ function GuestEventContent() {
       active = false;
     };
   }, [slug, getToken]);
+
+  useEffect(() => {
+    if (!showQrModal || !slug || typeof window === 'undefined') return;
+    let cancelled = false;
+    setQrModalError(false);
+    const shareUrl = `${window.location.origin}/e/${slug}`;
+    QRCode.toDataURL(shareUrl, {
+      width: 440,
+      margin: 1,
+      errorCorrectionLevel: 'M',
+      color: { dark: '#1C1B19', light: '#FFFFFF' },
+    })
+      .then((url) => {
+        if (!cancelled) setQrModalDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setQrModalError(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showQrModal, slug]);
 
   const ensureGuestNameRegistered = async (): Promise<string> => {
     const clean = (nameInput.trim() || guestName.trim() || 'Tamu Spesial').slice(0, 35);
@@ -339,10 +381,69 @@ function GuestEventContent() {
 
   const handleOpenCameraFromLobby = async () => {
     await ensureGuestNameRegistered();
+    if (sessionData?.eventMeta?.isCameraOpen === false) {
+      setActiveTab('vault');
+      setHasEnteredCamera(true);
+      void loadGuestVault();
+      return;
+    }
     setActiveTab('camera');
     setHasEnteredCamera(true);
   };
 
+  const handleTogglePhotoLike = async (photo: GuestPhotoItem) => {
+    if (!slug || !photo?.id) return;
+    if (sessionData?.eventMeta?.allowLikes === false) {
+      showNotice('Fitur suka foto sedang dinonaktifkan oleh penyelenggara.');
+      return;
+    }
+    const token = getToken();
+    if (!token) {
+      showNotice('Sesi tamu belum aktif. Muat ulang halaman.');
+      return;
+    }
+    if (likingPhotoId === photo.id) return;
+
+    const prevLiked = Boolean(photo.likedByMe);
+    const prevCount = photo.likesCount ?? 0;
+    const optimisticLiked = !prevLiked;
+    const optimisticCount = Math.max(0, prevCount + (optimisticLiked ? 1 : -1));
+
+    const applyLikeState = (targetId: string, liked: boolean, likesCount: number) => {
+
+      setGalleryPhotos((prev) =>
+        prev.map((item) =>
+          item.id === targetId ? { ...item, likedByMe: liked, likesCount } : item
+        )
+      );
+    };
+
+    setLikingPhotoId(photo.id);
+    applyLikeState(photo.id, optimisticLiked, optimisticCount);
+
+    try {
+      const res = await fetch(
+        `/api/events/${encodeURIComponent(slug)}/photos/${encodeURIComponent(photo.id)}/like`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionToken: token }),
+        }
+      );
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        applyLikeState(photo.id, prevLiked, prevCount);
+        showNotice(data?.message || 'Gagal memperbarui status suka foto.');
+        return;
+      }
+      applyLikeState(photo.id, Boolean(data.liked), Number(data.likesCount ?? 0));
+    } catch {
+      applyLikeState(photo.id, prevLiked, prevCount);
+      showNotice('Koneksi bermasalah saat menyukai foto.');
+    } finally {
+      setLikingPhotoId((cur) => (cur === photo.id ? null : cur));
+    }
+  };
   const handleOpenVaultFromLobby = async () => {
     await ensureGuestNameRegistered();
     setActiveTab('vault');
@@ -354,6 +455,11 @@ function GuestEventContent() {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || !slug || !sessionData) return;
+
+    if (sessionData.eventMeta?.isCameraOpen === false) {
+      showNotice('Masa memotret acara ini sudah selesai. Kamu tetap bisa melihat momen di Galeri Kuma.');
+      return;
+    }
 
     if (effectiveRemainingShots <= 0) {
       showNotice('Jatah roll kameramu untuk acara ini sudah habis.');
@@ -370,12 +476,12 @@ function GuestEventContent() {
       await addPhotoToQueue({
         id: photoId,
         slug,
+        eventId: sessionData.event_id || '',
         sessionToken: getToken(),
-        guestName: registeredName,
-        preset: presetId,
+        guestName: registeredName || undefined,
+        filterUsed: presetId,
         originalBlob,
         previewBlob,
-        createdAt: Date.now(),
       });
 
       setEffectiveRemainingShots((prev) => Math.max(0, prev - 1));
@@ -548,20 +654,82 @@ function GuestEventContent() {
   }
 
   if (status === 'error' || !sessionData || !slug) {
+    const errorView = (() => {
+      switch (errorCode) {
+        case 'GUEST_QUOTA_FULL':
+          return {
+            badge: 'KUOTA PENUH',
+            title: 'Kuota Kamera Tamu Penuh',
+            desc: 'Kuota tamu untuk acara ini sudah terisi penuh. Hubungi penyelenggara acara jika kapasitas perlu ditambah.',
+            badgeClass: 'bg-[#B83A2D]/15 text-[#B83A2D]',
+          };
+        case 'EVENT_CLOSED':
+          return {
+            badge: 'DITUTUP SEMENTARA',
+            title: 'Kamera Sedang Ditutup',
+            desc:
+              errorMessage ||
+              'Akses kamera dan album sedang ditutup sementara oleh penyelenggara acara.',
+            badgeClass: 'bg-[#1C1B19]/10 text-[#44403C]',
+          };
+        case 'EVENT_NOT_OPEN':
+          return {
+            badge: 'BELUM DIBUKA',
+            title: 'Kamera Belum Aktif',
+            desc:
+              errorMessage ||
+              'Kamera acara ini belum dibuka. Silakan buka kembali saat hari acara dimulai.',
+            badgeClass: 'bg-amber-600/15 text-amber-800',
+          };
+        case 'EVENT_EXPIRED':
+          return {
+            badge: 'BERAKHIR',
+            title: 'Masa Simpan Berakhir',
+            desc:
+              errorMessage ||
+              'Masa simpan galeri dan kamera untuk acara ini sudah berakhir.',
+            badgeClass: 'bg-[#B83A2D]/15 text-[#B83A2D]',
+          };
+        case 'EVENT_NOT_FOUND':
+          return {
+            badge: 'TIDAK DITEMUKAN',
+            title: 'Acara Tidak Ditemukan',
+            desc: 'Pastikan link atau QR Code acara sudah benar.',
+            badgeClass: 'bg-[#B83A2D]/15 text-[#B83A2D]',
+          };
+        default:
+          return {
+            badge: 'TIDAK TERSEDIA',
+            title: 'Acara Tidak Tersedia',
+            desc:
+              errorMessage ||
+              'Pastikan QR Code valid dan masa aktif acara masih berlaku.',
+            badgeClass: 'bg-[#B83A2D]/15 text-[#B83A2D]',
+          };
+      }
+    })();
+
     return (
       <main className="min-h-screen bg-[#F7F4EF] text-[#1C1B19] flex items-center justify-center p-6 text-center">
-        <div className="max-w-sm w-full bg-[#EFECE6] border border-[#DFD9CE] rounded-3xl p-7 space-y-3">
-          <span className="inline-block font-mono text-xs px-3 py-1 rounded-full bg-[#B83A2D]/15 text-[#B83A2D] font-semibold">
-            {errorCode === 'GUEST_QUOTA_FULL' ? 'KUOTA PENUH' : 'TIDAK TERSEDIA'}
+        <div className="max-w-sm w-full bg-[#EFECE6] border border-[#DFD9CE] rounded-3xl p-7 space-y-4">
+          <span
+            className={`inline-block font-mono text-xs px-3 py-1 rounded-full font-semibold ${errorView.badgeClass}`}
+          >
+            {errorView.badge}
           </span>
-          <h1 className="font-serif text-3xl text-[#1C1B19]">
-            {errorCode === 'GUEST_QUOTA_FULL'
-              ? 'Kuota Kamera Tamu Penuh'
-              : 'Acara Tidak Tersedia'}
+          <h1 className="font-serif text-3xl text-[#1C1B19] leading-tight">
+            {errorView.title}
           </h1>
-          <p className="text-xs text-[#57534E] leading-relaxed">
-            Pastikan QR Code valid dan masa aktif acara masih berlaku.
+          <p className="text-sm text-[#57534E] leading-relaxed">
+            {errorView.desc}
           </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="mt-1 min-h-[42px] px-5 rounded-xl bg-[#1A1916] hover:bg-[#33302B] text-[#FFFDF9] text-xs font-semibold transition cursor-pointer"
+          >
+            Coba muat ulang
+          </button>
         </div>
       </main>
     );
@@ -684,24 +852,49 @@ function GuestEventContent() {
             <div className="flex items-stretch gap-2.5">
               <button
                 type="button"
-                onClick={handleOpenCameraFromLobby}
+                onClick={
+                  meta?.isCameraOpen === false
+                    ? handleOpenVaultFromLobby
+                    : handleOpenCameraFromLobby
+                }
                 className="flex-1 h-14 rounded-2xl bg-[#F7F4EF] hover:bg-white text-[#181614] font-bold text-sm flex items-center justify-center gap-2.5 shadow-lg transition active:scale-[0.98] cursor-pointer"
               >
-                <svg
-                  className="w-5 h-5"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                  strokeWidth={2}
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"
-                  />
-                  <circle cx="12" cy="13" r="3" />
-                </svg>
-                <span>Buka Kamera</span>
+                {meta?.isCameraOpen === false ? (
+                  <>
+                    <svg
+                      className="w-5 h-5"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                      strokeWidth={2}
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"
+                      />
+                    </svg>
+                    <span>Lihat Galeri Kuma</span>
+                  </>
+                ) : (
+                  <>
+                    <svg
+                      className="w-5 h-5"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                      strokeWidth={2}
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"
+                      />
+                      <circle cx="12" cy="13" r="3" />
+                    </svg>
+                    <span>Buka Kamera</span>
+                  </>
+                )}
               </button>
 
               <button
@@ -728,11 +921,22 @@ function GuestEventContent() {
 
               <button
                 type="button"
-                disabled={uploadingFromGallery}
-                onClick={() => galleryFileInputRef.current?.click()}
+                disabled={uploadingFromGallery || meta?.isCameraOpen === false}
+                onClick={() => {
+                  if (meta?.isCameraOpen === false) return;
+                  galleryFileInputRef.current?.click();
+                }}
                 aria-label="Upload Foto dari Galeri"
-                title="Upload Foto dari Galeri HP"
-                className="w-14 h-14 rounded-2xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-[#F7F4EF] flex items-center justify-center transition cursor-pointer shrink-0 disabled:opacity-50"
+                title={
+                  meta?.isCameraOpen === false
+                    ? 'Masa memotret sudah selesai'
+                    : 'Upload Foto dari Galeri HP'
+                }
+                className={`w-14 h-14 rounded-2xl bg-white/[0.08] border border-white/15 text-[#F7F4EF] flex items-center justify-center transition shrink-0 ${
+                  meta?.isCameraOpen === false
+                    ? 'opacity-35 cursor-not-allowed'
+                    : 'hover:bg-white/[0.14] cursor-pointer disabled:opacity-50'
+                }`}
               >
                 {uploadingFromGallery ? (
                   <span className="font-mono text-[10px]">...</span>
@@ -753,6 +957,12 @@ function GuestEventContent() {
                 )}
               </button>
             </div>
+
+            {meta?.isCameraOpen === false && (
+              <p className="text-[11px] text-amber-200/90 text-center leading-snug">
+                Masa memotret sudah selesai. Kamu tetap bisa membuka momen di Galeri Kuma.
+              </p>
+            )}
 
             <Link
               href={`/?ref=${encodeURIComponent(slug)}`}
@@ -788,16 +998,29 @@ function GuestEventContent() {
                 BAGIKAN KE TAMU LAIN
               </span>
               <h3 className="font-serif text-2xl font-bold leading-tight">{eventTitle}</h3>
-              <div className="bg-white p-4 rounded-2xl border border-[#E6DDD2] inline-block mx-auto">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={`https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(
-                    eventShareUrl
-                  )}`}
-                  alt="QR Code Acara"
-                  className="w-44 h-44 mx-auto"
-                />
+              <div className="bg-white p-4 rounded-2xl border border-[#E6DDD2] inline-flex items-center justify-center mx-auto w-52 h-52">
+                {qrModalDataUrl ? (
+                  <>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={qrModalDataUrl}
+                      alt="QR Code Acara"
+                      className="w-44 h-44 object-contain"
+                    />
+                  </>
+                ) : qrModalError ? (
+                  <p className="text-[11px] text-[#9E2F24] leading-snug px-2">
+                    Gagal membuat QR. Bagikan tautan di bawah secara manual.
+                  </p>
+                ) : (
+                  <p className="text-[11px] font-mono text-[#57534E]">
+                    Memuat QR...
+                  </p>
+                )}
               </div>
+              <p className="font-mono text-[10px] text-[#6B665E] break-all">
+                {eventShareUrl}
+              </p>
               <p className="text-xs text-[#57534E]">
                 Arahkan kamera HP temanmu ke QR ini untuk langsung bergabung ke album.
               </p>
@@ -868,16 +1091,22 @@ function GuestEventContent() {
         >
           <button
             type="button"
-            onClick={() => setActiveTab('camera')}
-            className={`py-1.5 text-xs font-semibold rounded-full transition cursor-pointer ${
-              activeTab === 'camera'
-                ? 'bg-[#B83A2D] text-[#F7F4EF]'
+            disabled={meta?.isCameraOpen === false}
+            onClick={() => {
+              if (meta?.isCameraOpen === false) return;
+              setActiveTab('camera');
+            }}
+            className={`py-1.5 text-xs font-semibold rounded-full transition ${
+              meta?.isCameraOpen === false
+                ? 'opacity-45 cursor-not-allowed text-[#78716C]'
+                : activeTab === 'camera'
+                ? 'bg-[#B83A2D] text-[#F7F4EF] cursor-pointer'
                 : isLightVaultView
-                ? 'text-[#57534E]'
-                : 'text-[#A8A29E]'
+                ? 'text-[#57534E] cursor-pointer'
+                : 'text-[#A8A29E] cursor-pointer'
             }`}
           >
-            Kamera Bidik
+            {meta?.isCameraOpen === false ? 'Kamera Ditutup' : 'Kamera Bidik'}
           </button>
           <button
             type="button"
@@ -893,9 +1122,20 @@ function GuestEventContent() {
                 : 'text-[#A8A29E]'
             }`}
           >
-            Kuma Vault
+            Galeri Kuma
           </button>
         </div>
+        {meta?.isCameraOpen === false && (
+          <p
+            className={`text-[11px] text-center leading-snug rounded-xl px-3 py-2 border ${
+              isLightVaultView
+                ? 'bg-amber-500/10 border-amber-500/30 text-amber-900'
+                : 'bg-amber-500/15 border-amber-500/30 text-amber-200'
+            }`}
+          >
+            Masa memotret sudah selesai. Kamu tetap bisa melihat momen di Galeri Kuma.
+          </p>
+        )}
       </div>
 
       {activeTab === 'camera' ? (
@@ -920,7 +1160,7 @@ function GuestEventContent() {
               🔒
             </div>
             <span className="inline-block font-mono text-[11px] px-3 py-1 rounded-full bg-[#1C1B19] text-amber-300">
-              KUMA VAULT TERKUNCI
+              GALERI KUMA TERKUNCI
             </span>
             <h2 className="font-serif text-3xl text-[#F7F4EF]">
               Menunggu Momen Buka Bersama
@@ -993,7 +1233,7 @@ function GuestEventContent() {
 
           {loadingGallery ? (
             <p className="text-center font-mono text-xs text-[#57534E] py-12">
-              Membuka Kuma Vault...
+              Membuka Galeri Kuma...
             </p>
           ) : displayedPhotos.length === 0 ? (
             <div className="text-center py-12 bg-[#EFECE6] border border-[#DFD9CE] rounded-3xl p-6 space-y-2">
@@ -1005,23 +1245,46 @@ function GuestEventContent() {
           ) : (
             <div className="grid grid-cols-2 gap-3 pb-12">
               {displayedPhotos.map((photo, index) => (
-                <button
+                <div
                   key={photo.id}
-                  type="button"
-                  onClick={() => setLightboxIndex(index)}
-                  className="aspect-[3/4] bg-[#1C1B19] rounded-2xl overflow-hidden relative group text-left w-full shadow-sm border border-[#DFD9CE] cursor-pointer"
+                  className="aspect-[3/4] bg-[#1C1B19] rounded-2xl overflow-hidden relative group text-left w-full shadow-sm border border-[#DFD9CE]"
                 >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={photo.previewUrl}
-                    alt="Hasil jepretan kuma."
-                    loading="lazy"
-                    className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform"
-                  />
-                  <span className="absolute bottom-2 left-2 bg-black/65 backdrop-blur-sm text-[#F7F4EF] text-[10px] px-2.5 py-0.5 rounded-full">
+                  <button
+                    type="button"
+                    onClick={() => setLightboxIndex(index)}
+                    className="w-full h-full block cursor-pointer"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={photo.previewUrl}
+                      alt="Hasil jepretan kuma."
+                      loading="lazy"
+                      className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform"
+                    />
+                  </button>
+                  <span className="pointer-events-none absolute bottom-2 left-2 bg-black/65 backdrop-blur-sm text-[#F7F4EF] text-[10px] px-2.5 py-0.5 rounded-full">
                     {photo.isMine ? 'Kamu' : photo.guestName}
                   </span>
-                </button>
+                  {sessionData?.eventMeta?.allowLikes !== false && (
+                    <button
+                      type="button"
+                      disabled={likingPhotoId === photo.id}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleTogglePhotoLike(photo);
+                      }}
+                      aria-label={photo.likedByMe ? 'Batal suka foto' : 'Sukai foto'}
+                      className={`absolute bottom-2 right-2 h-7 px-2.5 rounded-full backdrop-blur-sm text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer ${
+                        photo.likedByMe
+                          ? 'bg-[#B83A2D] text-[#F7F4EF]'
+                          : 'bg-black/65 text-[#F7F4EF] hover:bg-black/80'
+                      }`}
+                    >
+                      <span>{photo.likedByMe ? '♥' : '♡'}</span>
+                      <span>{photo.likesCount ?? 0}</span>
+                    </button>
+                  )}
+                </div>
               ))}
             </div>
           )}
@@ -1109,6 +1372,22 @@ function GuestEventContent() {
             onClick={(e) => e.stopPropagation()}
             className="max-w-md w-full mx-auto pb-3 flex items-center justify-center gap-3"
           >
+            {sessionData?.eventMeta?.allowLikes !== false && (
+              <button
+                type="button"
+                disabled={likingPhotoId === displayedPhotos[lightboxIndex].id}
+                onClick={() => void handleTogglePhotoLike(displayedPhotos[lightboxIndex])}
+                className={`h-12 px-4 rounded-full border font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50 ${
+                  displayedPhotos[lightboxIndex].likedByMe
+                    ? 'bg-[#B83A2D] border-[#B83A2D] text-[#F7F4EF]'
+                    : 'bg-white/12 hover:bg-white/20 border-white/15 text-[#F7F4EF]'
+                }`}
+              >
+                <span>{displayedPhotos[lightboxIndex].likedByMe ? '♥' : '♡'}</span>
+                <span>{displayedPhotos[lightboxIndex].likesCount ?? 0}</span>
+              </button>
+            )}
+
             <button
               type="button"
               disabled={sharingStory}

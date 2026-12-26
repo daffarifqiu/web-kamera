@@ -1,6 +1,14 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
+const PROTECTED_PREFIXES = [
+  '/dashboard',
+  '/events',
+  '/orders',
+  '/ajak-teman',
+  '/settings',
+];
+
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
 
@@ -25,13 +33,14 @@ export function proxy(request: NextRequest) {
     }
   }
 
-  // 3. Proteksi server-side untuk /dashboard (sementara /create & /create/checkout terbuka untuk guest builder)
-  if (pathname === '/dashboard' || pathname.startsWith('/dashboard/')) {
-    if (!hasSessionCookie) {
-      const loginUrl = new URL('/login', request.url);
-      loginUrl.searchParams.set('next', `${pathname}${search}`);
-      return NextResponse.redirect(loginUrl);
-    }
+  // 3. Proteksi server-side untuk seluruh rute workspace host
+  const isProtectedRoute = PROTECTED_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+  );
+  if (isProtectedRoute && !hasSessionCookie) {
+    const loginUrl = new URL('/login', request.url);
+    loginUrl.searchParams.set('next', `${pathname}${search}`);
+    return NextResponse.redirect(loginUrl);
   }
 
   const response = NextResponse.next();
@@ -52,5 +61,13 @@ export const config = {
     '/create',
     '/dashboard/:path*',
     '/dashboard',
+    '/events/:path*',
+    '/events',
+    '/orders/:path*',
+    '/orders',
+    '/ajak-teman/:path*',
+    '/ajak-teman',
+    '/settings/:path*',
+    '/settings',
   ],
 };

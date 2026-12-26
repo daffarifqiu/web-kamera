@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 :root {
   --background: #F7F4EF;
@@ -149,4 +150,42 @@ html[data-theme="dark"] [data-testid="pricing-camera"] {
 html[data-theme="dark"] .kuma-sketch-layer svg:last-child {
   color: #F3EFE8 !important;
   opacity: 0.13 !important;
+}
+/* === KUMA WORKSPACE PHASE 0 UTILITIES === */
+:root {
+  --kuma-receipt-bg: #FFFDF9;
+  --kuma-surface-elevated: #FFFDF9;
+}
+
+html[data-theme="dark"] {
+  --kuma-receipt-bg: #1C1A17;
+  --kuma-surface-elevated: #1C1A17;
+}
+
+.kuma-receipt-edge {
+  position: relative;
+  background-color: var(--kuma-receipt-bg);
+}
+
+.kuma-receipt-edge::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -8px;
+  height: 8px;
+  background-image:
+    linear-gradient(135deg, var(--kuma-receipt-bg) 25%, transparent 25%),
+    linear-gradient(225deg, var(--kuma-receipt-bg) 25%, transparent 25%);
+  background-size: 16px 16px;
+  background-position: 0 0;
+  pointer-events: none;
+}
+
+.kuma-receipt-shadow {
+  filter: drop-shadow(0 12px 24px rgba(28, 27, 25, 0.08));
+}
+
+html[data-theme="dark"] .kuma-receipt-shadow {
+  filter: drop-shadow(0 14px 28px rgba(0, 0, 0, 0.45));
 }

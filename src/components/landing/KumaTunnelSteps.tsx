@@ -17,7 +17,7 @@ const FRAMES: FilmFrame[] = [
     exp: '01',
     code: '1A · SETUP',
     title: 'Bikin Event dalam 2 Menit',
-    desc: 'Tentukan nama acara, jatah 24 ekspose per tamu, dan jadwal bukanya Kuma Vault — beres dalam hitungan menit.',
+    desc: 'Tentukan nama acara, jatah 24 ekspose per tamu, dan jadwal bukanya Galeri Kuma — beres dalam hitungan menit.',
     visual: 'setup',
   },
   {
@@ -37,7 +37,7 @@ const FRAMES: FilmFrame[] = [
   {
     exp: '04',
     code: '4A · DEVELOP',
-    title: 'Buka Bareng di Kuma Vault',
+    title: 'Buka Bareng di Galeri Kuma',
     desc: 'Saat waktu buka tiba, seluruh hasil jepretan analog tamu terbuka serentak dalam satu galeri hangat.',
     visual: 'vault',
   },

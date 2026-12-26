@@ -55,7 +55,7 @@ const STEPS: StepItem[] = [
     id: 3,
     stepLabel: 'Langkah 4 dari 4',
     tabTitle: '4. Buka Bareng',
-    headline: 'Buka semua kenangan di Kuma Vault.',
+    headline: 'Buka semua kenangan di Galeri Kuma.',
     description:
       'Begitu jam bukanya tiba, ratusan foto dari sudut pandang para tamu terbuka serentak dalam satu galeri rapi yang bisa langsung kamu download.',
     highlight: 'Kelihatan juga siapa tamu yang motret di tiap fotonya.',
@@ -254,7 +254,7 @@ export default function CaraKerjaPage() {
               </div>
             )}
 
-            {/* PREVIEW 04: KUMA VAULT GALLERY */}
+            {/* PREVIEW 04: GALERI KUMA GALLERY */}
             {current.visual === 'vault' && (
               <div
                 key="vis-vault"

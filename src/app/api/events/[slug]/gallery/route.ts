@@ -31,7 +31,7 @@ export async function POST(
     const { data: event, error: eventError } = await supabaseAdmin
       .from('events')
       .select(
-        'id, slug, title, guest_gallery_mode, reveal_mode, reveal_at, frame_theme, expires_at'
+        'id, slug, title, guest_gallery_mode, reveal_mode, reveal_at, frame_theme, expires_at, allow_likes'
       )
       .eq('slug', slug)
       .single();
@@ -100,12 +100,35 @@ export async function POST(
       return NextResponse.json({ error: 'FAILED_FETCH_PHOTOS' }, { status: 500 });
     }
 
+    const photoIds = (photos || []).map((p) => p.id);
+    const likesCountMap = new Map<string, number>();
+    const likedByMeSet = new Set<string>();
+
+    if (photoIds.length > 0) {
+      const { data: likeRows, error: likeErr } = await supabaseAdmin
+        .from('photo_likes')
+        .select('photo_id, guest_session_id')
+        .in('photo_id', photoIds);
+
+      if (!likeErr && Array.isArray(likeRows)) {
+        for (const row of likeRows) {
+          const pid = String(row.photo_id);
+          likesCountMap.set(pid, (likesCountMap.get(pid) || 0) + 1);
+          if (row.guest_session_id === guestSession.id) {
+            likedByMeSet.add(pid);
+          }
+        }
+      }
+    }
+
     const items = (photos || []).map((photo) => ({
       id: photo.id,
       isMine: photo.guest_session_id === guestSession.id,
       guestName: photo.guest_name || 'Tamu',
       preset: photo.preset || photo.filter_used || 'ginger',
       createdAt: photo.created_at,
+      likesCount: likesCountMap.get(photo.id) || 0,
+      likedByMe: likedByMeSet.has(photo.id),
       previewUrl: `/api/photos/stream?id=${photo.id}&variant=preview&st=${encodeURIComponent(sessionToken)}`,
       originalUrl: `/api/photos/stream?id=${photo.id}&variant=original&st=${encodeURIComponent(sessionToken)}`,
       downloadUrl: `/api/photos/stream?id=${photo.id}&variant=original&download=1&st=${encodeURIComponent(sessionToken)}`,
@@ -114,6 +137,7 @@ export async function POST(
     return NextResponse.json({
       ok: true,
       isVaultLocked: false,
+      allowLikes: event.allow_likes !== false,
       revealMode: event.reveal_mode || 'live',
       revealAt: event.reveal_at || null,
       frameTheme: event.frame_theme || 'paper',

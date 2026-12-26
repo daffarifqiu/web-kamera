@@ -106,8 +106,9 @@ export function usePhotoUploadQueue({
           formData.append('sessionToken', item.sessionToken);
           formData.append('photoId', item.id);
           formData.append('filterUsed', item.filterUsed || 'ginger');
-          if (savedName) {
-            formData.append('guestName', savedName);
+          const resolvedGuestName = item.guestName || savedName;
+          if (resolvedGuestName) {
+            formData.append('guestName', resolvedGuestName);
           }
           formData.append('originalFile', item.originalBlob, `${item.id}.jpg`);
           formData.append(

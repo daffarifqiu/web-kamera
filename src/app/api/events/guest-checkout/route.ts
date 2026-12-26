@@ -57,7 +57,7 @@ export async function POST(req: NextRequest) {
     const tableCardLabel = String(body.tableCardLabel || 'THE WEDDING OF').trim().slice(0, 60);
     const tableCardMessage = String(
       body.tableCardMessage ||
-        'Scan QR untuk memotret 24 ekspose analog. Foto terkumpul di Kuma Vault.'
+        'Scan QR untuk memotret 24 ekspose analog. Foto terkumpul di Galeri Kuma.'
     )
       .trim()
       .slice(0, 200);

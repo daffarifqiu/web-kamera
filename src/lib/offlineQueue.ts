@@ -5,6 +5,7 @@ export interface QueuedPhoto {
   slug: string;
   eventId: string;
   sessionToken: string;
+  guestName?: string;
   filterUsed: string;
   originalBlob: Blob;
   previewBlob: Blob;

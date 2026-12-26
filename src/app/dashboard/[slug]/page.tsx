@@ -2,6 +2,8 @@
 
 import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { TableCardStudio } from '@/components/workspace/TableCardStudio';
+import { EventAccessPanel } from '@/components/workspace/EventAccessPanel';
 import { useParams } from 'next/navigation';
 import { useRouter } from 'next/navigation';
 import JSZip from 'jszip';
@@ -116,7 +118,7 @@ function HostDashboardContent() {
   // Kartu Meja QR A6 (Tab 3)
   const [tableLabelInput, setTableLabelInput] = useState<string>('MEJA TAMU');
   const [tableMessageInput, setTableMessageInput] = useState<string>(
-    'Scan QR untuk memotret 24 ekspose analog. Foto terkumpul di Kuma Vault.'
+    'Scan QR untuk memotret 24 ekspose analog. Foto terkumpul di Galeri Kuma.'
   );
   const [savingTableCard, setSavingTableCard] = useState<boolean>(false);
   const [tableCardSavedMsg, setTableCardSavedMsg] = useState<string | null>(null);
@@ -142,7 +144,7 @@ function HostDashboardContent() {
     setTableLabelInput(ev.table_card_label || 'MEJA TAMU');
     setTableMessageInput(
       ev.table_card_message ||
-        'Scan QR untuk memotret 24 ekspose analog. Foto terkumpul di Kuma Vault.'
+        'Scan QR untuk memotret 24 ekspose analog. Foto terkumpul di Galeri Kuma.'
     );
   };
 
@@ -295,7 +297,7 @@ function HostDashboardContent() {
 
       if (res.ok) {
         await refreshDashboard();
-        setSettingsSavedMsg('Pengaturan acara & Kuma Vault tersimpan.');
+        setSettingsSavedMsg('Pengaturan acara & Galeri Kuma tersimpan.');
         window.setTimeout(() => setSettingsSavedMsg(null), 3000);
       }
     } finally {
@@ -637,9 +639,7 @@ function HostDashboardContent() {
 
   const guestLinkDisplay =
     typeof window !== 'undefined' ? `${window.location.origin}/e/${slug}` : `/e/${slug}`;
-  const qrImageSrc = `https://api.qrserver.com/v1/create-qr-code/?size=260x260&data=${encodeURIComponent(
-    guestLinkDisplay
-  )}`;
+
 
   return (
     <main className="min-h-screen bg-[#F7F4EF] text-[#1C1B19] pb-16">
@@ -647,7 +647,7 @@ function HostDashboardContent() {
       <header className="sticky top-0 z-30 bg-[#F7F4EF]/90 backdrop-blur border-b border-[#DFD9CE]">
         <div className="max-w-6xl mx-auto px-4 md:px-8 h-16 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <Link href="/" className="font-bold text-xl shrink-0">
+            <Link href="/" className="font-bold text-xl shrink-0" title="Ke Halaman Depan">
               kuma<span className="text-[#B83A2D]">.</span>
             </Link>
             <span className="text-[#DFD9CE]">/</span>
@@ -657,6 +657,12 @@ function HostDashboardContent() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <Link
+              href="/dashboard"
+              className="px-3.5 py-2 rounded-full bg-[#EFECE6] border border-[#DFD9CE] hover:border-[#1C1B19] text-xs font-semibold text-[#1C1B19] transition"
+            >
+              ← Dashboard
+            </Link>
             {(session.user as { role?: string }).role === 'admin' && (
               <Link
                 href="/kuma-ops-94x7"
@@ -735,7 +741,7 @@ function HostDashboardContent() {
           </div>
 
           <div className="bg-[#EFECE6] border border-[#DFD9CE] rounded-2xl p-4 flex flex-col justify-between">
-            <p className="text-[11px] font-mono text-[#57534E]">KUMA VAULT</p>
+            <p className="text-[11px] font-mono text-[#57534E]">GALERI KUMA</p>
             <div className="flex items-center justify-between gap-2 mt-2">
               <span
                 className={`text-xs font-semibold ${
@@ -909,12 +915,14 @@ function HostDashboardContent() {
 
         {/* TAB 2: PENGATURAN ACARA & REVEAL */}
         {activeTab === 'settings' && (
-          <form
+          <div className="space-y-6">
+            <EventAccessPanel slug={slug} />
+            <form
             onSubmit={handleSaveSettings}
             className="max-w-2xl bg-[#EFECE6] border border-[#DFD9CE] rounded-3xl p-6 sm:p-8 space-y-5"
           >
             <div>
-              <h2 className="font-serif text-3xl">Pengaturan Acara & Kuma Vault</h2>
+              <h2 className="font-serif text-3xl">Pengaturan Acara & Galeri Kuma</h2>
               <p className="text-xs text-[#57534E] mt-1">
                 Atur jadwal buka album tamu, privasi galeri, serta penguncian filter.
               </p>
@@ -1040,7 +1048,7 @@ function HostDashboardContent() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1">
-                <label className="text-xs font-semibold">Mode Reveal Kuma Vault</label>
+                <label className="text-xs font-semibold">Mode Reveal Galeri Kuma</label>
                 <select
                   value={revealModeInput}
                   onChange={(e) =>
@@ -1109,99 +1117,24 @@ function HostDashboardContent() {
               {savingSettings ? 'Menyimpan...' : 'Simpan Pengaturan'}
             </button>
           </form>
+          </div>
         )}
 
         {/* TAB 3: KARTU MEJA QR A6 */}
         {activeTab === 'tablecard' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-            <form
-              onSubmit={handleSaveTableCard}
-              className="lg:col-span-6 bg-[#EFECE6] border border-[#DFD9CE] rounded-3xl p-6 sm:p-8 space-y-4"
-            >
-              <h2 className="font-serif text-3xl">Kartu Meja QR (Ukuran A6)</h2>
-              <p className="text-xs text-[#57534E]">
-                Sesuaikan teks pada kartu meja sebelum dicetak dan diletakkan di meja tamu.
-              </p>
-
-              {tableCardSavedMsg && (
-                <p className="text-xs text-[#6E7A67] bg-[#6E7A67]/15 p-3 rounded-xl font-semibold">
-                  {tableCardSavedMsg}
-                </p>
-              )}
-
-              <div className="space-y-1">
-                <label className="text-xs font-semibold">Label Meja</label>
-                <input
-                  type="text"
-                  value={tableLabelInput}
-                  onChange={(e) => setTableLabelInput(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7F4EF] border border-[#DFD9CE] text-xs outline-none"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-semibold">Pesan Sambutan Tamu</label>
-                <textarea
-                  rows={3}
-                  value={tableMessageInput}
-                  onChange={(e) => setTableMessageInput(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7F4EF] border border-[#DFD9CE] text-xs outline-none"
-                />
-              </div>
-
-              <div className="flex flex-wrap gap-2 pt-2">
-                <button
-                  type="submit"
-                  disabled={savingTableCard}
-                  className="px-5 py-2.5 rounded-full bg-[#1C1B19] hover:bg-[#B83A2D] text-[#F7F4EF] text-xs font-semibold transition"
-                >
-                  {savingTableCard ? 'Menyimpan...' : 'Simpan Teks Kartu'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="px-5 py-2.5 rounded-full bg-[#B83A2D] hover:bg-[#9E2F24] text-[#F7F4EF] text-xs font-semibold transition"
-                >
-                  Cetak Kartu (Print)
-                </button>
-              </div>
-            </form>
-
-            {/* Pratinjau Kartu A6 */}
-            <div className="lg:col-span-6 flex justify-center">
-              <div className="w-[300px] aspect-[105/148] bg-[#F7F4EF] border-2 border-[#1C1B19] rounded-2xl p-6 flex flex-col justify-between text-center shadow-xl">
-                <div className="space-y-1">
-                  <span className="font-mono text-[10px] tracking-widest uppercase px-2.5 py-1 rounded-full bg-[#EFECE6] text-[#B83A2D] font-semibold">
-                    {tableLabelInput || 'MEJA TAMU'}
-                  </span>
-                  <h3 className="font-serif text-2xl pt-2 text-[#1C1B19]">
-                    {ev?.title || slug}
-                  </h3>
-                </div>
-
-                <div className="my-auto flex flex-col items-center gap-2">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={qrImageSrc}
-                    alt="QR Code Kamera Tamu"
-                    className="w-36 h-36 rounded-xl border border-[#DFD9CE] bg-white p-1.5"
-                  />
-                  <span className="font-mono text-[10px] text-[#57534E]">
-                    /e/{slug}
-                  </span>
-                </div>
-
-                <div className="space-y-1">
-                  <p className="text-[11px] text-[#57534E] leading-snug">
-                    {tableMessageInput}
-                  </p>
-                  <p className="font-bold text-sm pt-1">
-                    kuma<span className="text-[#B83A2D]">.</span>
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
+          <TableCardStudio
+            slug={slug}
+            eventTitle={ev?.title || slug}
+            eventDate={eventDateInput || null}
+            guestLinkDisplay={guestLinkDisplay}
+            tableLabel={tableLabelInput}
+            onTableLabelChange={setTableLabelInput}
+            tableMessage={tableMessageInput}
+            onTableMessageChange={setTableMessageInput}
+            saving={savingTableCard}
+            savedMsg={tableCardSavedMsg}
+            onSave={handleSaveTableCard}
+          />
         )}
       </div>
 

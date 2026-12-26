@@ -40,7 +40,7 @@ export default function HomePage() {
               },
               {
                 q: 'Bagaimana cara mengunduh semua foto setelah acara selesai?',
-                a: 'Kamu bisa membuka Kuma Vault di Dashboard Host kapan saja sesuai jadwal reveal yang diatur, lalu mengunduh foto pilihan atau seluruh arsip sekaligus dalam format ZIP kualitas HD.',
+                a: 'Kamu bisa membuka Galeri Kuma di Dashboard Host kapan saja sesuai jadwal reveal yang diatur, lalu mengunduh foto pilihan atau seluruh arsip sekaligus dalam format ZIP kualitas HD.',
               },
             ].map((item) => (
               <details

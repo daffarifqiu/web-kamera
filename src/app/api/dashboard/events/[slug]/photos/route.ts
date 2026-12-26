@@ -122,7 +122,7 @@ export async function GET(
         table_card_label: event.table_card_label || 'MEJA TAMU',
         table_card_message:
           event.table_card_message ||
-          'Scan QR untuk memotret 24 ekspose analog. Foto terkumpul di Kuma Vault.',
+          'Scan QR untuk memotret 24 ekspose analog. Foto terkumpul di Galeri Kuma.',
         package_tier: event.package_tier || 'trial_5',
         max_guests: event.max_guests || 5,
         shots_per_guest: event.shots_per_guest || 24,
@@ -177,7 +177,7 @@ export async function PATCH(
       return NextResponse.json({ ok: true });
     }
 
-    // Pembaruan pengaturan acara, Kuma Vault, & kartu meja
+    // Pembaruan pengaturan acara, Galeri Kuma, & kartu meja
     const updates: Record<string, unknown> = {};
 
     if (body.coverPhotoUrl !== undefined) {
