@@ -350,7 +350,7 @@ export function KumaHowItWorksCards() {
 
         <div className="mt-12 sm:mt-16 flex justify-center">
           <Link
-            href="/create"
+            href="/register?next=%2Fcreate"
             className="group inline-flex items-center gap-3 px-8 py-4 bg-[#AD5D4E] hover:bg-[#964D3F] text-white rounded-full transition-all shadow-[0_14px_30px_-8px_rgba(173,93,78,0.45)]"
           >
             <span className="font-sans font-bold tracking-wide text-sm">

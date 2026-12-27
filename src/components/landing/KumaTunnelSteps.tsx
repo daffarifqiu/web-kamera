@@ -461,7 +461,7 @@ export function KumaTunnelSteps() {
           </p>
 
           <Link
-            href="/create"
+            href="/register?next=%2Fcreate"
             className="w-full sm:w-auto py-3.5 px-7 rounded-full bg-[#24231e] hover:bg-[#A03E2D] text-[#FAF7F2] font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg transition"
           >
             <span>Buat event gratis</span>

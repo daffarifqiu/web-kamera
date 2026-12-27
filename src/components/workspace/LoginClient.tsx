@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { AuthSplitLayout } from '@/components/workspace/AuthSplitLayout';
 import { BRAND_CONFIG } from '@/lib/kuma-pricing';
@@ -464,16 +465,16 @@ export function LoginClient({
               {mode === 'login' ? (
                 <>
                   Belum punya akun?{' '}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMode('register');
-                      setMessage(null);
-                    }}
-                    className="font-semibold text-[#AD5D4E] dark:text-[#E08A79] hover:underline cursor-pointer"
+                  <Link
+                    href={
+                      nextPath && nextPath !== '/dashboard'
+                        ? `/register?next=${encodeURIComponent(nextPath)}`
+                        : '/register'
+                    }
+                    className="font-semibold text-[#AD5D4E] dark:text-[#E08A79] hover:underline"
                   >
                     Daftar gratis
-                  </button>
+                  </Link>
                 </>
               ) : (
                 <>

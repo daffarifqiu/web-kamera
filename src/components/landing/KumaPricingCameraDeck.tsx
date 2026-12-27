@@ -244,13 +244,13 @@ export function KumaPricingCameraDeck() {
           {/* TOMBOL AKSI UTAMA */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-1">
             <Link
-              href={`/create?tier=${activePkg.id}`}
+              href={`/register?next=${encodeURIComponent(`/create?tier=${activePkg.id}`)}`}
               className="w-full py-4 px-6 rounded-full bg-[#AD5D4E] hover:bg-[#964D3F] text-white font-bold text-xs sm:text-sm text-center transition shadow-[0_12px_24px_-6px_rgba(173,93,78,0.45)]"
             >
               Pilih Paket Ini →
             </Link>
             <Link
-              href="/create"
+              href="/register?next=%2Fcreate"
               className="w-full py-4 px-6 rounded-full bg-[#F3EDE4] hover:bg-[#ECE4D8] text-[#1C1B19] font-bold text-xs sm:text-sm text-center transition shadow-[6px_6px_14px_#DDD4C7,-6px_-6px_14px_#FFFFFF]"
             >
               Coba Gratis Dulu (5 Tamu)

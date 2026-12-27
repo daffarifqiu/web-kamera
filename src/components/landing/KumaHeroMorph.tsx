@@ -419,7 +419,7 @@ export function KumaHeroMorph() {
                 Lihat Cara Kerja
               </Link>
               <Link
-                href="/create"
+                href="/register?next=%2Fcreate"
                 className="px-7 py-3.5 rounded-full bg-[#24231e] hover:bg-[#A03E2D] text-[#F7F4EF] font-semibold text-xs sm:text-sm transition shadow-lg"
               >
                 Coba Gratis →

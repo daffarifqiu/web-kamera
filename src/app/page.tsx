@@ -85,7 +85,7 @@ export default function HomePage() {
 
             <div className="mt-9 flex flex-wrap items-center justify-center gap-4">
               <Link
-                href="/create"
+                href="/register?next=/create"
                 className="inline-flex items-center gap-2.5 px-8 py-4 rounded-2xl bg-[#AD5D4E] hover:bg-[#994E40] active:scale-[0.98] text-white font-bold text-sm shadow-[6px_6px_14px_rgba(173,93,78,0.38),-4px_-4px_10px_rgba(255,255,255,0.65)] dark:shadow-[6px_6px_14px_rgba(0,0,0,0.6),-3px_-3px_8px_rgba(255,255,255,0.06)] transition"
               >
                 <span>Mulai Buat Acara</span>

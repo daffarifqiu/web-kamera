@@ -134,7 +134,7 @@ export function KumaNavbar() {
                   {isOwner ? 'Founder HQ' : 'Dashboard'}
                 </Link>
                 <Link
-                  href="/create"
+                  href="/register?next=%2Fcreate"
                   className="px-3.5 sm:px-4 py-2 rounded-full bg-[#AD5D4E] hover:bg-[#964D3F] text-white text-xs font-bold transition shadow-xs"
                 >
                   + Buat
@@ -157,7 +157,7 @@ export function KumaNavbar() {
                   Masuk
                 </Link>
                 <Link
-                  href="/create"
+                  href="/register?next=/create"
                   className="px-3.5 sm:px-4 py-2 rounded-full bg-[#AD5D4E] hover:bg-[#964D3F] text-white text-xs font-bold transition shadow-xs"
                 >
                   Mulai Gratis
